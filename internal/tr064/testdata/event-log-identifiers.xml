@@ -8,4 +8,5 @@
   <Event><id>5</id><group>sys</group><date>01.01.26</date><time>09:56:00</time><msg>Anmeldung des Benutzers invented.person@example.test ist gescheitert. Adresse https://abc123synthetic.myfritz.net:49443 von sanitized-device.</msg></Event>
   <Event><id>6</id><group>wlan</group><date>01.01.26</date><time>09:55:00</time><msg>Funknetz synthetic-guest wurde aktiviert, Gerät AA-BB-CC-00-11-22.</msg></Event>
   <Event><id>7</id><group>fon</group><date>01.01.26</date><time>09:54:00</time><msg>Anmeldung der Internetrufnummer 77001 war erfolgreich. Anruf in Abwesenheit von +49 30 1234567 an 030987654.</msg></Event>
+  <Event><id>8</id><group>net</group><date>01.01.26</date><time>09:53:00</time><msg>DSL-Synchronisierung besteht mit 109342/42452 kbit/s.</msg></Event>
 </DeviceLog>

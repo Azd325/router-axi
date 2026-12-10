@@ -27,8 +27,10 @@ var (
 	// A MyFRITZ address names the owner's router from anywhere.
 	logHostname = regexp.MustCompile(`(?i)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.myfritz\.(?:net|link)(?::\d+)?`)
 	// International, leading-zero national, and any run long enough to be a
-	// subscriber or customer number. Dates, times and rates match none of them.
+	// subscriber or customer number. Dates and times match none of them.
 	logPhone = regexp.MustCompile(`\+\d(?:[ /()-]?\d){4,}|\b0\d(?:[ /-]?\d){3,}\b|\b\d{5,}\b`)
+	// A line speed such as "109342/42452 kbit/s" has the length of a number but is none.
+	logBitRate = regexp.MustCompile(`(?i)\b\d+(?:\s*/\s*\d+)?\s*[kmg]bit/s`)
 	// The first group is the value: short own numbers, and account names the
 	// router does not report, are recognizable only by the word before them.
 	logNumberAfterWord = regexp.MustCompile(`(?i)(?:rufnummer|number)\s*:?\s+(\d{3,})`)
@@ -74,9 +76,15 @@ func redactEventLog(result tr064.EventLog, names []logName) (tr064.EventLog, boo
 		for _, rule := range []struct {
 			pattern     *regexp.Regexp
 			placeholder string
-		}{{logMAC, "<mac>"}, {logEmail, "<email>"}, {logHostname, "<hostname>"}, {logPhone, "<phone>"}} {
+		}{{logMAC, "<mac>"}, {logEmail, "<email>"}, {logHostname, "<hostname>"}} {
 			for _, match := range rule.pattern.FindAllStringIndex(text, -1) {
 				add(match[0], match[1], rule.placeholder)
+			}
+		}
+		rates := logBitRate.FindAllStringIndex(text, -1)
+		for _, match := range logPhone.FindAllStringIndex(text, -1) {
+			if !slices.ContainsFunc(rates, func(rate []int) bool { return rate[0] <= match[0] && match[1] <= rate[1] }) {
+				add(match[0], match[1], "<phone>")
 			}
 		}
 		for _, match := range logIPv4.FindAllStringIndex(text, -1) {

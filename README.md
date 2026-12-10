@@ -179,9 +179,10 @@ state. With `--fields`, unnamed private columns stay `<hidden>` in JSON. The
 examples with values in the sections below show output with `--show-private`.
 
 Port numbers, the subnet mask, the provider name, and call dates and durations
-are not hidden. `doctor`, `traffic`, `watch`, `dsl`, `firmware`, and `exposure`
-print no identifying value. Previews of `reboot`, `wan reconnect`, `wake`, and
-`wifi enable|disable` repeat the endpoint or MAC address that you supplied.
+are not hidden. `traffic`, `watch`, `dsl`, `firmware`, and `exposure` print no
+identifying value. `doctor`, `firmware check`, `reboot`, `wan reconnect`, and
+`wake` repeat the configured router endpoint, also when it comes from
+`ROUTER_AXI_HOST`; `wake` also repeats the MAC address that you supplied.
 
 On the FRITZ!Box 6591 with FRITZ!OS 8.25, the advertised WAN service name does
 not reliably identify the returned address family. `wan` therefore classifies
@@ -1400,8 +1401,8 @@ JSON omits `lease_duration` and compact output uses `unknown`, not zero.
 Enabled states accept `0`/`1` or `false`/`true`. A missing internal target,
 missing remote-host field, or invalid numeric, enabled, or protocol value fails
 explicitly.
-Descriptions and targets are local operational data, not secrets: they are
-shown to the invoking user, with no reveal flag. Do not paste real output into
+Descriptions and targets are local operational data, shown to the invoking user
+and only with `--show-private` or `--fields`. Do not paste real output into
 logs, issues, fixtures, or commits. The client does not log mapping contents,
 and errors discard router fault text, fault codes, URLs, and response bodies.
 SCPD and control URLs must stay on the router origin; redirects are refused.

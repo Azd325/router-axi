@@ -300,9 +300,9 @@ func TestEventLogReplacesIdentifiersWithPlaceholders(t *testing.T) {
 	code, out := runFixture(t, fixtureRouter(t, ""), "event-log", "--group", "sys,net,fon,wlan,usb")
 	want := `event_log:
   groups: sys,net,fon,wlan,usb
-  total: 7
+  total: 8
   omitted: 0
-lines[7]{group,date,time,text}:
+lines[8]{group,date,time,text}:
   net,"01.01.26","10:00:00","Internetverbindung wurde erfolgreich hergestellt. IP-Adresse: <ip>, DNS-Server: <ip> und <ip>, Gateway: <ip>"
   net,"01.01.26","09:59:00","IPv6-Präfix wurde erfolgreich bezogen. Neues Präfix: <ip>/56."
   wlan,"01.01.26","09:58:00","WLAN-Gerät hat sich neu angemeldet (5 GHz), 866 Mbit/s, <device>, IP <ip>, MAC <mac>."
@@ -310,6 +310,7 @@ lines[7]{group,date,time,text}:
   sys,"01.01.26","09:56:00","Anmeldung des Benutzers <email> ist gescheitert. Adresse https://<hostname> von <device>."
   wlan,"01.01.26","09:55:00","Funknetz <wifi-name> wurde aktiviert, Gerät <mac>."
   fon,"01.01.26","09:54:00","Anmeldung der Internetrufnummer <phone> war erfolgreich. Anruf in Abwesenheit von <phone> an <phone>."
+  net,"01.01.26","09:53:00","DSL-Synchronisierung besteht mit 109342/42452 kbit/s."
 next: "router-axi event-log --group sys,net,fon,wlan,usb --show-private"
 `
 	if code != ExitOK || out != want {
