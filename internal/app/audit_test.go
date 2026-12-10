@@ -213,12 +213,15 @@ func TestAuditStopsReadingAfterAFailureThatWouldRepeat(t *testing.T) {
 		fail     func(http.ResponseWriter)
 		exit     int
 		want     string
+		goesOn   bool
 	}{
-		{"rejected login", 0, reject, ExitAuth, "error:\n  code: authentication_failed\n"},
-		{"no answer", 0, hangUp, ExitNetwork, "error:\n  code: router_unreachable\n"},
-		{"login rejected after one read", 1, reject, ExitOK, "passed[1]: default_password\n"},
+		{"rejected login", 0, reject, ExitAuth, "error:\n  code: authentication_failed\n", false},
+		{"no answer", 0, hangUp, ExitNetwork, "error:\n  code: router_unreachable\n", false},
+		{"login rejected after one read", 1, reject, ExitOK, "passed[1]: default_password\n", false},
+		// An unreachable router after a successful read may answer the next one.
+		{"no answer after one read", 1, hangUp, ExitOK, "passed[1]: default_password\n", true},
 		// The first of the exposure reads follows the three account reads.
-		{"login rejected during exposure", 3, reject, ExitOK, "passed[3]: default_password,anonymous_login,second_factor\n"},
+		{"login rejected during exposure", 3, reject, ExitOK, "passed[3]: default_password,anonymous_login,second_factor\n", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var actions atomic.Int32
@@ -231,7 +234,7 @@ func TestAuditStopsReadingAfterAFailureThatWouldRepeat(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 			code, out := runFixture(t, server, "audit")
-			if code != test.exit || !strings.Contains(out, test.want) || actions.Load() != test.answered+1 {
+			if code != test.exit || !strings.Contains(out, test.want) || actions.Load() <= test.answered || (actions.Load() > test.answered+1) != test.goesOn {
 				t.Fatalf("code=%d actions=%d out=%q", code, actions.Load(), out)
 			}
 		})
