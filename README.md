@@ -134,7 +134,55 @@ router-axi forwards --all
 router-axi exposure
 router-axi exposure --json
 router-axi wan --json
+router-axi devices --show-private
 ```
+
+### Private values
+
+Output ends up in agent transcripts, logs, and issue reports, so values that can
+identify the owner or the network print only on explicit request. **This is a
+breaking change from earlier releases, which printed them by default.**
+
+| Command | Hidden by default |
+| --- | --- |
+| `status`, `overview` | router serial number; `overview` also the external address |
+| `wan`, `wan detail` | external address; DNS servers |
+| `dhcp` | address range, routers, DNS servers, domain name |
+| `account` | own username |
+| `wifi`, `guest` | SSIDs |
+| `devices detail` | name, IP address, MAC address |
+| `devices`, `leases` | rows; counts by state and interface print instead |
+| `calls` | rows; counts by direction print instead |
+| `forwards` | rows; counts by state and protocol print instead |
+| `event-log` | identifiers in the text, replaced by placeholders |
+
+A hidden value reads `<hidden>` in compact output and in JSON. An empty,
+unknown, or absent value stays as it is. A hidden list prints this shape, with
+the same `--host` in the next command:
+
+```text
+devices: <hidden>
+total: 2
+summary[2]{active,interface_type,count}:
+  false,"802.11",1
+  true,Ethernet,1
+next: router-axi devices --show-private
+```
+
+```json
+{"devices":"<hidden>","total":2,"summary":[{"active":false,"interface_type":"802.11","count":1},{"active":true,"interface_type":"Ethernet","count":1}],"next":"router-axi devices --show-private"}
+```
+
+`--show-private` prints the values. Naming a private column in `--fields` also
+requests that column: `router-axi devices --fields name,active` prints names and
+state. With `--fields`, unnamed private columns stay `<hidden>` in JSON. The
+examples with values in the sections below show output with `--show-private`.
+
+Port numbers, the subnet mask, the provider name, and call dates and durations
+are not hidden. `traffic`, `watch`, `dsl`, `firmware`, and `exposure` print no
+identifying value. `doctor`, `firmware check`, `reboot`, `wan reconnect`, and
+`wake` repeat the configured router endpoint, also when it comes from
+`ROUTER_AXI_HOST`; `wake` also repeats the MAC address that you supplied.
 
 On the FRITZ!Box 6591 with FRITZ!OS 8.25, the advertised WAN service name does
 not reliably identify the returned address family. `wan` therefore classifies
@@ -191,7 +239,8 @@ router provides one, `ip_address`, `mac_address`, `interface_type`, and
 one; router-assigned table indexes are not exposed because they are not stable.
 Entries are sorted by MAC address, then IP address and name. Compact and JSON
 output return at most 100 entries by default and accept `--all`; compact output
-reports omitted entries, while JSON includes `total` and `omitted`. `--fields NAMES`
+reports omitted entries, while JSON includes `total` and `omitted`. Rows need
+`--show-private` or `--fields`; see [Private values](#private-values). `--fields NAMES`
 selects compact columns in the order given from `name`, `ip_address`,
 `mac_address`, `interface_type`, and `active`; `calls` accepts it with `id`,
 `direction`, `remote`, `name`, `date`, and `duration`. Empty output
@@ -455,6 +504,7 @@ provides DHCP server configuration, not a per-client reservation table.
 Neither that service nor AVM host-list URLs are needed here. No browser
 scraping, undocumented endpoints, DNS lookups, scanning, or mutations occur.
 
+Rows need `--show-private` or `--fields`; see [Private values](#private-values).
 Compact columns are `leases[N]{name,ip_address,mac_address,active}`.
 `--fields NAMES` selects other columns in the order given from `name`,
 `ip_address`, `mac_address`, `address_source`, `lease_time_remaining`,
@@ -503,7 +553,7 @@ Missing services or invalid-action faults exit `5` with service/firmware
 remediation; authentication exits `3`, network failures `4`, malformed values
 and other router faults `6`. Redirects are refused. Errors discard router
 fault text, codes, URLs, and response bodies. Lease contents are local operational data shown only to
-the invoking user, without a reveal flag: never paste real mappings, hostnames,
+the invoking user and only with `--show-private` or `--fields`: never paste real mappings, hostnames,
 MACs, private addresses, or live responses into logs, issues, fixtures, or
 commits. Tests use synthetic data only. Compatibility is fixture-backed, not
 inferred from model names; these actions cannot establish reservation semantics.
@@ -524,7 +574,7 @@ SCPD must advertise the documented aggregate `GetInfo`, which is the only DHCP
 action the command invokes. No setter, reserved-address action, host-table
 action, browser endpoint, scan, DNS lookup, or model-name inference is used.
 
-Compact output has this fixed shape:
+Compact output has this fixed shape (here with `--show-private`):
 
 ```
 dhcp:
@@ -789,7 +839,7 @@ When the router denies `GetCurrentUser` with SOAP fault 606, the command fails
 as a whole with `router_protocol_error` (exit 6) and a message that names the
 required App, Dial, Phone, NAS, or Homeauto right.
 
-Synthetic compact output:
+Synthetic compact output with `--show-private`:
 
 ```text
 account:
@@ -1123,15 +1173,14 @@ Four documented read actions are invoked per instance, in this order:
 [FRITZ! TR-064 WLANConfiguration, version 48](https://fritz.support/resources/TR-064_WLAN_Configuration.pdf),
 sections 2.2, 2.15, 2.19, 2.13 and 3.
 
-The SSID is public beacon data, broadcast to every nearby device, and is
-reported in normal output; there is deliberately no reveal flag because
-nothing in the output is a secret. The BSSID that `GetInfo` also returns is
+The SSID is broadcast to every nearby device, but it can identify the owner, so
+it prints only with `--show-private` or `--fields ssid`. The BSSID that `GetInfo` also returns is
 discarded and never emitted, and keys and passphrases are never retrieved:
 `GetSecurityKeys`, `X_AVM-DE_GetWLANHybridMode`, associated-device actions,
 and every other key- or client-returning action are never called. No browser
 or undocumented endpoint is used.
 
-Compact output has the columns `radios[N]{ssid,enabled,band,channel,associated_devices}`
+With `--show-private`, compact output has the columns `radios[N]{ssid,enabled,band,channel,associated_devices}`
 and a `next:` hint for `wifi detail`. `--fields NAMES` selects other columns in
 the order given from `service_id`, `ssid`, `enabled`, `channel`, `band`,
 `standard`, `associated_devices`, and `security_mode`; `service_id` is the
@@ -1278,6 +1327,7 @@ that explicitly identifies itself as `guest`, in advertised numeric service-ID
 order. An empty, completely classified result is
 `guests: no guest Wi-Fi networks found` or `{"guests":[],"total":0}`.
 
+`ssid` prints only on request (see [Private values](#private-values)).
 `enabled` and the public broadcast `ssid` come from `GetInfo`; channel, band,
 standard, per-instance associated-client count, and security mode have the same
 normalization as `wifi`. Standard is only the highest active mode documented by
@@ -1336,6 +1386,7 @@ reference. Only these documented read actions are called; `AddPortMapping`,
 `DeletePortMapping`, and every other mutating action are never invoked.
 There is no browser scraping, undocumented endpoint, or IGD fallback.
 
+Rows need `--show-private` or `--fields`; see [Private values](#private-values).
 Compact columns and JSON fields are ordered as below; the internal target is
 returned verbatim, without DNS resolution or network scanning:
 
@@ -1350,8 +1401,8 @@ JSON omits `lease_duration` and compact output uses `unknown`, not zero.
 Enabled states accept `0`/`1` or `false`/`true`. A missing internal target,
 missing remote-host field, or invalid numeric, enabled, or protocol value fails
 explicitly.
-Descriptions and targets are local operational data, not secrets: they are
-shown to the invoking user, with no reveal flag. Do not paste real output into
+Descriptions and targets are local operational data, shown to the invoking user
+and only with `--show-private` or `--fields`. Do not paste real output into
 logs, issues, fixtures, or commits. The client does not log mapping contents,
 and errors discard router fault text, fault codes, URLs, and response bodies.
 SCPD and control URLs must stay on the router origin; redirects are refused.
@@ -1514,13 +1565,21 @@ is not inferred from router models.
 
 `event-log` is an explicit read-only view of router log text. **The text can
 contain usernames and client addresses; explicitly requested telephony logs can
-also contain call data.** Compact output quotes free text and control characters;
+also contain call data.** By default the command replaces what it recognizes
+with `<mac>`, `<ip>`, `<email>`, `<hostname>` (a MyFRITZ address), `<phone>`,
+`<device>`, `<user>`, and `<wifi-name>`. It reads the device names, own
+username, and SSIDs from the router to do so; if one of those reads fails, it
+prints no line. `--show-private` prints the router's lines and makes no extra
+read. Recognition in free text has limits: a name that the router does not
+report, for example a former device or another user's name after unusual
+wording, stays. Read the lines before you share them. Compact output quotes free text and control characters;
 JSON escapes it. No log text is read by `doctor`, `status`, or `overview`.
 
 ```sh
 router-axi event-log
 router-axi event-log --group sys,net --limit 1000 --json
 router-axi event-log --group fon
+router-axi event-log --show-private
 ```
 
 Default groups are `sys` (system), `net` (Internet), `wlan` (Wi-Fi), and `usb`.

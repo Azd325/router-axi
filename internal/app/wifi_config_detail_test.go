@@ -45,7 +45,7 @@ func TestGuestConfigurationOutputPreservesRawStringsAndFieldOrder(t *testing.T) 
 	application := New(func(Config) (Reader, error) { return reader, nil }, func(string) string { return "" })
 	for _, jsonOutput := range []bool{false, true} {
 		var stdout, stderr bytes.Buffer
-		args := []string{"guest"}
+		args := []string{"guest", "--show-private"}
 		if jsonOutput {
 			args = append(args, "--json")
 		}

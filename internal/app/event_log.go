@@ -9,7 +9,7 @@ import (
 	"github.com/Azd325/router-axi/internal/tr064"
 )
 
-func writeEventLog(w io.Writer, result tr064.EventLog) error {
+func writeEventLog(w io.Writer, result tr064.EventLog, hints ...string) error {
 	if _, err := fmt.Fprintf(w, "event_log:\n  groups: %s\n  total: %d\n  omitted: %d\nlines[%d]{group,date,time,text}:\n", strings.Join(result.Groups, ","), result.Total, result.Omitted, len(result.Lines)); err != nil {
 		return err
 	}
@@ -19,7 +19,10 @@ func writeEventLog(w io.Writer, result tr064.EventLog) error {
 		}
 	}
 	if result.More != "" {
-		return writeNext(w, result.More)
+		hints = append([]string{result.More}, hints...)
+	}
+	if len(hints) > 0 {
+		return writeNext(w, hints...)
 	}
 	return nil
 }

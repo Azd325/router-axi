@@ -28,8 +28,8 @@ func TestDeviceDetailOutputContract(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"devices", "detail", "--ip", "192.0.2.20"}, "device_detail:\n  name: synthetic-host\n  ip_address: 192.0.2.20\n  mac_address: 02:00:00:00:00:20\n  interface_type: Ethernet\n  active: true\n  port: 2\n  speed_mbps: 1000\n  guest: false\n  vpn: false\n  wan_access: granted\n  update_available: true\n  update_successful: succeeded\n"},
-		{[]string{"devices", "--ip", "192.0.2.20", "detail", "--json"}, `{"name":"synthetic-host","ip_address":"192.0.2.20","mac_address":"02:00:00:00:00:20","interface_type":"Ethernet","active":true,"port":2,"speed_mbps":1000,"guest":false,"vpn":false,"wan_access":"granted","update_available":true,"update_successful":"succeeded"}` + "\n"},
+		{[]string{"devices", "detail", "--ip", "192.0.2.20", "--show-private"}, "device_detail:\n  name: synthetic-host\n  ip_address: 192.0.2.20\n  mac_address: 02:00:00:00:00:20\n  interface_type: Ethernet\n  active: true\n  port: 2\n  speed_mbps: 1000\n  guest: false\n  vpn: false\n  wan_access: granted\n  update_available: true\n  update_successful: succeeded\n"},
+		{[]string{"devices", "--ip", "192.0.2.20", "detail", "--json", "--show-private"}, `{"name":"synthetic-host","ip_address":"192.0.2.20","mac_address":"02:00:00:00:00:20","interface_type":"Ethernet","active":true,"port":2,"speed_mbps":1000,"guest":false,"vpn":false,"wan_access":"granted","update_available":true,"update_successful":"succeeded"}` + "\n"},
 	} {
 		code, stdout, stderr := runTest(t, test.args...)
 		if code != ExitOK || stdout != test.want || stderr != "" {
@@ -43,8 +43,8 @@ func TestDeviceDetailUnknownOutput(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"devices", "detail", "--ip", "192.0.2.20"}, "device_detail:\n  name: \"\"\n  ip_address: 192.0.2.20\n  mac_address: \"\"\n  interface_type: \"\"\n  active: false\n  port: unknown\n  speed_mbps: unknown\n  guest: unknown\n  vpn: unknown\n  wan_access: unknown\n  update_available: unknown\n  update_successful: unknown\n"},
-		{[]string{"devices", "detail", "--ip", "192.0.2.20", "--json"}, `{"ip_address":"192.0.2.20","mac_address":"","interface_type":"","active":false,"port":null,"speed_mbps":null,"guest":null,"vpn":null,"wan_access":null,"update_available":null,"update_successful":null}` + "\n"},
+		{[]string{"devices", "detail", "--ip", "192.0.2.20", "--show-private"}, "device_detail:\n  name: \"\"\n  ip_address: 192.0.2.20\n  mac_address: \"\"\n  interface_type: \"\"\n  active: false\n  port: unknown\n  speed_mbps: unknown\n  guest: unknown\n  vpn: unknown\n  wan_access: unknown\n  update_available: unknown\n  update_successful: unknown\n"},
+		{[]string{"devices", "detail", "--ip", "192.0.2.20", "--json", "--show-private"}, `{"ip_address":"192.0.2.20","mac_address":"","interface_type":"","active":false,"port":null,"speed_mbps":null,"guest":null,"vpn":null,"wan_access":null,"update_available":null,"update_successful":null}` + "\n"},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := New(func(Config) (Reader, error) { return unknownDeviceDetailReader{}, nil }, func(string) string { return "" }).Run(t.Context(), test.args, &stdout, &stderr)
@@ -55,7 +55,7 @@ func TestDeviceDetailUnknownOutput(t *testing.T) {
 }
 
 func TestDevicesListIsUnchangedByDetail(t *testing.T) {
-	code, stdout, stderr := runTest(t, "devices")
+	code, stdout, stderr := runTest(t, "devices", "--show-private")
 	if code != ExitOK || stderr != "" || !strings.HasPrefix(stdout, "devices[") || !strings.Contains(stdout, "{name,ip_address,mac_address,interface_type,active}:") || strings.Contains(stdout, "device_detail") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}

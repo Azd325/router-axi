@@ -19,8 +19,8 @@ func TestAccountOutput(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"account"}, "account:\n  username: \"synthetic-account\"\n  anonymous_login_enabled: false\n  default_password_active: false\n  second_factor_enabled: true\n  rights[2]{path,access}:\n    BoxAdmin,none\n    NAS,readonly\n"},
-		{[]string{"account", "--json"}, `{"username":"synthetic-account","rights":[{"path":"BoxAdmin","access":"none"},{"path":"NAS","access":"readonly"}],"anonymous_login_enabled":false,"default_password_active":false,"second_factor_enabled":true}` + "\n"},
+		{[]string{"account", "--show-private"}, "account:\n  username: \"synthetic-account\"\n  anonymous_login_enabled: false\n  default_password_active: false\n  second_factor_enabled: true\n  rights[2]{path,access}:\n    BoxAdmin,none\n    NAS,readonly\n"},
+		{[]string{"account", "--json", "--show-private"}, `{"username":"synthetic-account","rights":[{"path":"BoxAdmin","access":"none"},{"path":"NAS","access":"readonly"}],"anonymous_login_enabled":false,"default_password_active":false,"second_factor_enabled":true}` + "\n"},
 	} {
 		code, stdout, stderr := runTest(t, test.args...)
 		if code != ExitOK || stdout != test.want || stderr != "" {
@@ -70,7 +70,7 @@ func TestAccountUnknownAndEmptyRights(t *testing.T) {
 
 func TestAccountHelpAndInvalidArgumentsOffline(t *testing.T) {
 	application := New(func(Config) (Reader, error) { t.Fatal("offline request constructed reader"); return nil, nil }, func(string) string { t.Fatal("offline request read environment"); return "" })
-	for _, args := range [][]string{{"account", "--help"}, {"account", "--confirm"}, {"account", "--all"}, {"account", "--instance", "1"}, {"account", "--username", "private"}, {"account", "other"}} {
+	for _, args := range [][]string{{"account", "--help"}, {"account", "--confirm"}, {"account", "--all"}, {"account", "--instance", "1"}, {"account", "--username", "someone-else"}, {"account", "other"}} {
 		var stdout, stderr bytes.Buffer
 		code := application.Run(t.Context(), args, &stdout, &stderr)
 		if args[1] == "--help" {
@@ -80,7 +80,7 @@ func TestAccountHelpAndInvalidArgumentsOffline(t *testing.T) {
 		} else if code != ExitUsage || !strings.Contains(stdout.String(), "invalid_arguments") {
 			t.Fatalf("code=%d output=%s", code, &stdout)
 		}
-		if stderr.Len() != 0 || strings.Contains(stdout.String(), "private") {
+		if stderr.Len() != 0 || strings.Contains(stdout.String(), "someone-else") {
 			t.Fatalf("stdout=%s stderr=%s", &stdout, &stderr)
 		}
 	}

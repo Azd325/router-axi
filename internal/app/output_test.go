@@ -38,7 +38,7 @@ func TestAmbiguousScalarsAreQuoted(t *testing.T) {
 }
 
 func TestNumberLikeTextIsQuotedInCompactOutput(t *testing.T) {
-	code, out := runWithReader(t, firmwareStatusReader{}, "status")
+	code, out := runWithReader(t, firmwareStatusReader{}, "status", "--show-private")
 	if code != ExitOK {
 		t.Fatalf("code=%d", code)
 	}
@@ -79,21 +79,22 @@ func TestFieldsSelectAndOrderColumns(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"leases", "--fields", "lease_time_remaining,name"}, "leases[2]{lease_time_remaining,name}:\n  unknown,sanitized-static-device\n  3600,\"\"\n"},
-		{[]string{"--fields", "ssid,service_id", "wifi"}, "radios[1]{ssid,service_id}:\n  synthetic-ap,\"urn:WLANConfiguration-com:serviceId:WLANConfiguration1\"\nnext: router-axi wifi detail\n"},
-		{[]string{"wifi", "--fields", "service_id,ssid"}, "radios[1]{service_id,ssid}:\n  \"urn:WLANConfiguration-com:serviceId:WLANConfiguration1\",synthetic-ap\n"},
-		{[]string{"forwards", "--fields", "description"}, "forwards[1]{description}:\n  synthetic service\n"},
-		{[]string{"calls", "--fields", "id,date"}, "calls[1]{id,date}:\n  \"12\",\"10.03.24 12:34\"\n"},
+		{[]string{"leases", "--fields", "lease_time_remaining,name", "--show-private"}, "leases[2]{lease_time_remaining,name}:\n  unknown,sanitized-static-device\n  3600,\"\"\n"},
+		{[]string{"--fields", "ssid,service_id", "wifi", "--show-private"}, "radios[1]{ssid,service_id}:\n  synthetic-ap,\"urn:WLANConfiguration-com:serviceId:WLANConfiguration1\"\nnext: router-axi wifi detail\n"},
+		{[]string{"wifi", "--fields", "service_id,ssid", "--show-private"}, "radios[1]{service_id,ssid}:\n  \"urn:WLANConfiguration-com:serviceId:WLANConfiguration1\",synthetic-ap\n"},
+		{[]string{"forwards", "--fields", "description", "--show-private"}, "forwards[1]{description}:\n  synthetic service\n"},
+		{[]string{"calls", "--fields", "id,date", "--show-private"}, "calls[1]{id,date}:\n  \"12\",\"10.03.24 12:34\"\n"},
 	} {
 		code, out := runWithReader(t, fakeReader{}, test.args...)
 		if code != ExitOK || !strings.HasPrefix(out, test.want) {
 			t.Errorf("args=%v code=%d out=%q", test.args, code, out)
 		}
 	}
-	_, withFields := runWithReader(t, fakeReader{}, "devices", "--json", "--fields", "name")
-	_, without := runWithReader(t, fakeReader{}, "devices", "--json")
-	if withFields != without || !strings.Contains(without, "interface_type") {
-		t.Errorf("--json with --fields changed output: %q", withFields)
+	// Intent: --json reports every field, and a private one prints its value only when asked.
+	_, named := runWithReader(t, fakeReader{}, "devices", "--json", "--fields", "name")
+	want := `{"devices":[{"name":"sanitized-device","ip_address":"<hidden>","mac_address":"<hidden>","interface_type":"Ethernet","active":true}],"total":1,"omitted":0}` + "\n"
+	if named != want {
+		t.Errorf("--json --fields name = %q", named)
 	}
 }
 
@@ -135,12 +136,12 @@ func TestHintsCarryHostOnlyWhenPassed(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"status"}, "next[3]: router-axi wan,router-axi devices,router-axi doctor\n"},
-		{[]string{"--host", "router.test"}, "next[3]: router-axi wan --host router.test,router-axi devices --host router.test,router-axi doctor --host router.test\n"},
-		{[]string{"wan", "--host", "router.test"}, "next: router-axi traffic --host router.test\n"},
-		{[]string{"devices"}, "next: router-axi devices detail --ip <ip>\n"},
-		{[]string{"devices", "--host", "router.test"}, "next: router-axi devices detail --ip <ip> --host router.test\n"},
-		{[]string{"wifi", "--host", "router.test"}, "next: router-axi wifi detail --host router.test\n"},
+		{[]string{"status", "--show-private"}, "next[3]: router-axi wan,router-axi devices,router-axi doctor\n"},
+		{[]string{"--host", "router.test", "--show-private"}, "next[3]: router-axi wan --host router.test,router-axi devices --host router.test,router-axi doctor --host router.test\n"},
+		{[]string{"wan", "--host", "router.test", "--show-private"}, "next: router-axi traffic --host router.test\n"},
+		{[]string{"devices", "--show-private"}, "next: router-axi devices detail --ip <ip> --show-private\n"},
+		{[]string{"devices", "--host", "router.test", "--show-private"}, "next: router-axi devices detail --ip <ip> --show-private --host router.test\n"},
+		{[]string{"wifi", "--host", "router.test", "--show-private"}, "next: router-axi wifi detail --host router.test\n"},
 		{[]string{"wifi", "disable", "--instance", "1", "--confirm", "--host", "router.test"}, "next: router-axi wifi --host router.test\n"},
 	} {
 		code, out := runWithReader(t, &wifiMutationReader{result: tr064.WiFiMutation{Instance: "urn:WLANConfiguration-com:serviceId:WLANConfiguration1", Action: "disable", Previous: true}}, test.args...)
@@ -148,8 +149,8 @@ func TestHintsCarryHostOnlyWhenPassed(t *testing.T) {
 			t.Errorf("args=%v code=%d out=%q", test.args, code, out)
 		}
 	}
-	code, out := runWithReader(t, manyDevicesReader{}, "devices", "--host", "router.test")
-	if code != ExitOK || !strings.HasSuffix(out, "omitted: 3\nnext[2]: router-axi devices --all --host router.test,router-axi devices detail --ip <ip> --host router.test\n") {
+	code, out := runWithReader(t, manyDevicesReader{}, "devices", "--host", "router.test", "--show-private")
+	if code != ExitOK || !strings.HasSuffix(out, "omitted: 3\nnext[2]: router-axi devices --all --show-private --host router.test,router-axi devices detail --ip <ip> --show-private --host router.test\n") {
 		t.Errorf("omitted hints: code=%d out=%q", code, out[max(0, len(out)-200):])
 	}
 }
@@ -213,9 +214,9 @@ func TestColonCellsAreQuotedInEveryTable(t *testing.T) {
 		args   []string
 		want   string
 	}{
-		{fakeReader{}, []string{"leases"}, ",\"02:00:00:00:00:10\",true\n"},
-		{fakeReader{}, []string{"guest"}, "  \"urn:WLANConfiguration-com:serviceId:WLANConfiguration2\",unknown,"},
-		{colonRightsReader{}, []string{"account"}, "    \"App:Phone\",readwrite\n"},
+		{fakeReader{}, []string{"leases", "--show-private"}, ",\"02:00:00:00:00:10\",true\n"},
+		{fakeReader{}, []string{"guest", "--show-private"}, "  \"urn:WLANConfiguration-com:serviceId:WLANConfiguration2\",unknown,"},
+		{colonRightsReader{}, []string{"account", "--show-private"}, "    \"App:Phone\",readwrite\n"},
 	} {
 		code, out := runWithReader(t, test.reader, test.args...)
 		if code != ExitOK || !strings.Contains(out, test.want) {

@@ -30,9 +30,10 @@ error rather than silently dropping an observation. Watch JSON is JSONL: success
 Read-only inspection is the default surface.
 Explicit event-log inspection is bounded and filters only documented groups;
 telephony entries require explicit group selection. Its router-provided free text
-can include usernames, client addresses, and explicitly requested call data.
-Guest Wi-Fi inspection uses only a documented access-point role, exposes the public
-broadcast SSID, aggregate radio state, and documented timeout and isolation configuration, and never retrieves keys, BSSIDs, or client details.
+can include usernames, client addresses, and explicitly requested call data, so
+identifiers in it are replaced unless the operator asks for the unchanged lines.
+Guest Wi-Fi inspection uses only a documented access-point role, exposes the broadcast
+SSID only on request, aggregate radio state, and documented timeout and isolation configuration, and never retrieves keys, BSSIDs, or client details.
 A state-changing command shows its intended effect before it executes.
 Disruptive changes require an explicit confirmation flag and never rely on a prompt.
 Mutations are idempotent where the underlying router capability permits it.
@@ -70,6 +71,24 @@ Exit codes follow 0 success (including confirmed no-ops), 1 internal, and
 2 usage, extended by 3 authentication, 4 network, 5 unsupported capability,
 and 6 router protocol error; any non-zero exit code always means failure.
 Secrets never appear in normal output, error messages, or debug logs.
+
+## Private values and the network
+
+Output ends up in agent transcripts, logs, and issue reports. Values that can
+identify the owner or the network print only on explicit request, also for free
+text such as the event log. Such values are the router serial number, public and
+LAN addresses, MAC addresses, DNS servers, the domain name, phone numbers,
+contact names, usernames, device names, port-forward descriptions, and SSIDs.
+The explicit request is `--show-private`, or the private column named in
+`--fields`.
+
+By default a hidden value reads `<hidden>`, in text and JSON alike, and an empty
+or unknown value stays empty or unknown. A list of identities prints a summary
+of counts and the command that shows the rows. The event log replaces each
+identifier it recognizes with a placeholder, and prints no line when it cannot
+read the names it must replace. Recognition in free text has limits: it knows the
+names the router reports and common identifier shapes, not every word that
+identifies someone.
 
 ## Honest capability boundaries
 
