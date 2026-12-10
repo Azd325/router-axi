@@ -90,6 +90,24 @@ const (
 )
 
 func (c *Client) Exposure(ctx context.Context) (Exposure, error) {
+	return c.exposure(ctx, nil)
+}
+
+// ExposureEach reads the parts the audit rates and keeps going after a failure,
+// except one that EndsReading.
+// The map holds the failed parts by their JSON name; the error is a failure
+// that precedes them all.
+func (c *Client) ExposureEach(ctx context.Context) (Exposure, map[string]error, error) {
+	failures := map[string]error{}
+	result, err := c.exposure(ctx, failures)
+	if err != nil {
+		return Exposure{}, nil, err
+	}
+	return result, failures, nil
+}
+
+// exposure stops at the first failed part when failures is nil.
+func (c *Client) exposure(ctx context.Context, failures map[string]error) (Exposure, error) {
 	client := *c
 	httpClient := *c.http
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -104,31 +122,50 @@ func (c *Client) Exposure(ctx context.Context) (Exposure, error) {
 	type target struct {
 		service service
 		actions map[string]bool
+		err     error
 	}
 	targets := map[string]target{}
 	supported := false
+	var ended error
 	for _, part := range []struct {
-		service, action, right string
-		store                  func(soapValues, *exposureParser)
+		name, service, action, right string
+		store                        func(soapValues, *exposureParser)
 	}{
-		{"X_AVM-DE_RemoteAccess", "GetInfo", exposureAnyRight, func(v soapValues, p *exposureParser) { result.Remote.RemoteAccess = remoteAccessExposure(v, p) }},
-		{"X_AVM-DE_RemoteAccess", "GetDDNSInfo", exposureAnyRight, func(v soapValues, p *exposureParser) { result.Remote.DDNS = ddnsExposure(v, p) }},
-		{"X_AVM-DE_MyFritz", "GetInfo", exposureAnyRight, func(v soapValues, p *exposureParser) { result.Remote.MyFRITZ = myFRITZExposure(v, p) }},
-		{"X_AVM-DE_Storage", "GetInfo", "App", func(v soapValues, p *exposureParser) { result.Local.Storage = storageExposure(v, p) }},
-		{"X_AVM-DE_UPnP", "GetInfo", exposureConfigRight, func(v soapValues, p *exposureParser) { result.Local.UPnP = upnpExposure(v, p) }},
-		{"X_AVM-DE_WebDAVClient", "GetInfo", exposureConfigRight, func(v soapValues, p *exposureParser) { result.Local.WebDAV = webDAVExposure(v, p) }},
-		{"X_AVM-DE_Speedtest", "GetInfo", exposureConfigRight, func(v soapValues, p *exposureParser) { result.Local.Speedtest = speedtestExposure(v, p) }},
-		{"ManagementServer", "GetInfo", exposureConfigRight, func(v soapValues, p *exposureParser) { result.Local.TR069 = tr069Exposure(v, p) }},
+		{"remote_access", "X_AVM-DE_RemoteAccess", "GetInfo", exposureAnyRight, func(v soapValues, p *exposureParser) { result.Remote.RemoteAccess = remoteAccessExposure(v, p) }},
+		{"ddns", "X_AVM-DE_RemoteAccess", "GetDDNSInfo", exposureAnyRight, func(v soapValues, p *exposureParser) { result.Remote.DDNS = ddnsExposure(v, p) }},
+		{"myfritz", "X_AVM-DE_MyFritz", "GetInfo", exposureAnyRight, func(v soapValues, p *exposureParser) { result.Remote.MyFRITZ = myFRITZExposure(v, p) }},
+		{"storage", "X_AVM-DE_Storage", "GetInfo", "App", func(v soapValues, p *exposureParser) { result.Local.Storage = storageExposure(v, p) }},
+		{"upnp", "X_AVM-DE_UPnP", "GetInfo", exposureConfigRight, func(v soapValues, p *exposureParser) { result.Local.UPnP = upnpExposure(v, p) }},
+		{"webdav", "X_AVM-DE_WebDAVClient", "GetInfo", exposureConfigRight, func(v soapValues, p *exposureParser) { result.Local.WebDAV = webDAVExposure(v, p) }},
+		{"speedtest", "X_AVM-DE_Speedtest", "GetInfo", exposureConfigRight, func(v soapValues, p *exposureParser) { result.Local.Speedtest = speedtestExposure(v, p) }},
+		{"tr069", "ManagementServer", "GetInfo", exposureConfigRight, func(v soapValues, p *exposureParser) { result.Local.TR069 = tr069Exposure(v, p) }},
 	} {
+		if failures != nil && (part.name == "storage" || part.name == "speedtest") {
+			continue
+		}
+		if ended != nil {
+			failures[part.name] = ended
+			continue
+		}
 		selected, known := targets[part.service]
 		if !known {
 			svc, actions, err := client.serviceActions(ctx, "urn:dslforum-org:service:"+part.service+":", part.service, exposureOperation, exposureRemediation, exposureError)
 			var failure *Error
-			if err != nil && (!errors.As(err, &failure) || failure.Kind != "unsupported") {
+			if err != nil && errors.As(err, &failure) && failure.Kind == "unsupported" {
+				err = nil
+			}
+			if err != nil && failures == nil {
 				return Exposure{}, err
 			}
-			selected = target{svc, actions}
+			selected = target{svc, actions, err}
 			targets[part.service] = selected
+		}
+		if selected.err != nil {
+			failures[part.name] = selected.err
+			if EndsReading(selected.err, supported) {
+				ended = selected.err
+			}
+			continue
 		}
 		if !selected.actions[part.action] {
 			continue
@@ -142,16 +179,27 @@ func (c *Client) Exposure(ctx context.Context) (Exposure, error) {
 			if failure.Kind == "router" && failure.FaultCode == "606" {
 				failure.Message = "router denied " + part.service + ":" + part.action + "; the logged-in account needs the " + part.right + " right"
 			}
-			return Exposure{}, failure
+			if failures == nil {
+				return Exposure{}, failure
+			}
+			failures[part.name] = failure
+			if EndsReading(failure, supported) {
+				ended = failure
+			}
+			continue
 		}
 		var parser exposureParser
 		part.store(values, &parser)
 		if parser.err != nil {
-			return Exposure{}, parser.err
+			if failures == nil {
+				return Exposure{}, parser.err
+			}
+			failures[part.name] = parser.err
+			continue
 		}
 		supported = true
 	}
-	if !supported {
+	if !supported && failures == nil {
 		return Exposure{}, &Error{Kind: "unsupported", Operation: exposureOperation, Message: "router supports none of the documented exposure reads; " + exposureRemediation}
 	}
 	return result, nil

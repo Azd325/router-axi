@@ -18,7 +18,9 @@ import (
 
 // fixtureRouter serves the committed TR-064 fixtures as one router, so every
 // command reads through the real client.
-func fixtureRouter(t *testing.T, failing string) *httptest.Server {
+// An override replaces one SCPD page ("/path.xml") or action ("/path#Action").
+// "fault:606" answers an action with that SOAP fault.
+func fixtureRouter(t *testing.T, failing string, overrides ...map[string]string) *httptest.Server {
 	t.Helper()
 	file := func(name string) string {
 		body, err := os.ReadFile("../tr064/testdata/" + name)
@@ -124,6 +126,15 @@ func fixtureRouter(t *testing.T, failing string) *httptest.Server {
 	actions["/speedtest#GetInfo"] = file("exposure-speedtest.xml")
 	actions["/mgmsrv#GetInfo"] = file("exposure-management-server.xml")
 	hosts := []string{file("host-entry-0.xml"), file("host-entry-1.xml")}
+	for _, override := range overrides {
+		for key, body := range override {
+			if strings.Contains(key, "#") {
+				actions[key] = body
+			} else {
+				pages[key] = body
+			}
+		}
+	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
@@ -158,6 +169,10 @@ func fixtureRouter(t *testing.T, failing string) *httptest.Server {
 			t.Errorf("unexpected fixture action %s", key)
 			http.Error(w, "unexpected", http.StatusBadRequest)
 			return
+		}
+		if code, fault := strings.CutPrefix(body, "fault:"); fault {
+			w.WriteHeader(http.StatusInternalServerError)
+			body = "<Envelope><Body><Fault><detail><UPnPError><errorCode>" + code + "</errorCode></UPnPError></detail></Fault></Body></Envelope>"
 		}
 		_, _ = io.WriteString(w, body)
 	}))
@@ -216,6 +231,7 @@ var privacyReads = map[string]struct {
 	"guest":    {[][]string{{"guest"}}, []string{"synthetic-guest"}},
 	"forwards": {[][]string{{"forwards"}, {"forwards", "--fields", "protocol,external_port"}}, []string{"192.0.2.10", "synthetic-web"}},
 	"exposure": {invocations: [][]string{{"exposure"}}},
+	"audit":    {invocations: [][]string{{"audit"}}},
 }
 
 // Commands that change something or never contact the router.

@@ -4,7 +4,7 @@
 
 An agent-ergonomic CLI for inspecting and operating supported home routers.
 
-The current release provides device information, WAN status, traffic statistics, bounded event-log text with group filtering, call-list access, connected-device, observed lease metadata, DHCP server configuration, DSL link diagnostics, firmware update status, account rights and login posture, Wi-Fi configuration detail, documented guest Wi-Fi with timeout and isolation detail, port-forward inspection, and service exposure flags through documented FRITZ!Box TR-064 interfaces, plus confirmed Wi-Fi changes, WAN reconnect, reboot, Wake-on-LAN, firmware update check, and configuration export.
+The current release provides device information, WAN status, traffic statistics, bounded event-log text with group filtering, call-list access, connected-device, observed lease metadata, DHCP server configuration, DSL link diagnostics, firmware update status, account rights and login posture, Wi-Fi configuration detail, documented guest Wi-Fi with timeout and isolation detail, port-forward inspection, service exposure flags, and a security audit through documented FRITZ!Box TR-064 interfaces, plus confirmed Wi-Fi changes, WAN reconnect, reboot, Wake-on-LAN, firmware update check, and configuration export.
 
 ## Design constraints
 
@@ -133,6 +133,8 @@ router-axi forwards --json
 router-axi forwards --all
 router-axi exposure
 router-axi exposure --json
+router-axi audit
+router-axi audit --json
 router-axi wan --json
 router-axi devices --show-private
 ```
@@ -179,7 +181,7 @@ state. With `--fields`, unnamed private columns stay `<hidden>` in JSON. The
 examples with values in the sections below show output with `--show-private`.
 
 Port numbers, the subnet mask, the provider name, and call dates and durations
-are not hidden. `traffic`, `watch`, `dsl`, `firmware`, and `exposure` print no
+are not hidden. `traffic`, `watch`, `dsl`, `firmware`, `exposure`, and `audit` print no
 identifying value. `doctor`, `firmware check`, `reboot`, `wan reconnect`, and
 `wake` repeat the configured router endpoint, also when it comes from
 `ROUTER_AXI_HOST`; `wake` also repeats the MAC address that you supplied.
@@ -1446,6 +1448,65 @@ is unavailable or names a service without both actions, `forwards` exits `5`
 with remediation; there is no fallback to another instance.
 This table is not a firewall audit: IPv6 pinholes, exposed-host settings, or
 rules unavailable through these documented actions are outside its scope.
+
+### Security audit
+
+`audit` rates 15 security settings in one call. It uses only the documented
+reads that `account`, `exposure`, [`forwards`](#port-forward-inspection),
+`wifi`, `wifi detail`, `guest`, and `firmware` already use, so it needs the
+same rights. It changes and starts nothing: `update_available` is the router's
+stored result of its last update check.
+
+| Check | Severity | Finding when | State |
+| --- | --- | --- | --- |
+| `default_password` | high | the router's default password is active | `active` |
+| `anonymous_login` | high | anonymous login is enabled | `enabled` |
+| `second_factor` | medium | second-factor confirmation is off | `off` |
+| `remote_access` | high | remote access is enabled | `enabled` |
+| `myfritz` | medium | MyFRITZ is enabled | `enabled` |
+| `upnp` | medium | UPnP is enabled | `enabled` |
+| `tr069` | low | the provider manages upgrades, or periodic inform is on | `upgrades_managed`, `periodic_inform` |
+| `ddns` | low | dynamic DNS is enabled | `enabled` |
+| `webdav` | low | the WebDAV client is enabled | `enabled` |
+| `port_forwards` | medium | at least one port forward is enabled | number of enabled forwards |
+| `wifi_encryption` | high | an enabled radio admits a weak or no encryption | `open`, `open_owe_transition`, `wep`, `wpa1`, `wpa1_wpa2_mixed` |
+| `wps` | medium | WPS is not `off` on an enabled radio | `enabled` |
+| `guest_isolation` | medium | an enabled guest network does not isolate its clients | `off` |
+| `firmware_update` | high | the router reports an available update | `available` |
+| `auto_update` | medium | the auto-update mode installs nothing | `off`, `notify` |
+
+Disabled radios and disabled guest networks are not rated. The router reports no cipher,
+so TKIP is covered only where it reports WPA or mixed WPA and WPA2.
+`wifi_encryption` reports the weakest mode found. The TR-069 read returns no
+enable flag, so `tr069` rates what the two returned flags allow.
+
+```text
+checks: 15
+findings: 2
+findings[2]{check,severity,state,next}:
+  upnp,medium,enabled,router-axi exposure
+  firmware_update,high,available,router-axi firmware
+unknown[1]{check,severity,code,next}:
+  wps,medium,unsupported_capability,router-axi wifi detail --instance 1
+passed[12]: default_password,anonymous_login,second_factor,remote_access,myfritz,tr069,ddns,webdav,port_forwards,wifi_encryption,guest_isolation,auto_update
+```
+
+With no finding, the output reads `findings: 0` and has no findings table. The
+`unknown` table appears only when a check could not be rated. Its `code` is the
+error code of the failed read (`unsupported_capability`,
+`authentication_failed`, `router_unreachable`, `tls_untrusted`, or
+`router_protocol_error`, which includes a missing right), `value_not_reported`
+when the router omits the setting, or `unrecognized_value`. An unknown check is
+never counted as passed. Each check depends only on its own read, so `audit`
+can rate a setting while the command in `next` fails on another part. JSON has
+the fields `checks`, `findings_count`, `findings`, `unknown`, and `passed`, in
+that order.
+
+Findings do not change exit code `0`. The command fails only when every read
+fails, with the first read's structured error and exit code. A rejected login
+ends reading, as does an unreachable router before any read succeeded: checks
+not yet read are unknown with that code. The output holds no
+SSID, address, or username; `next` repeats a `--host` that you passed.
 
 ### Service exposure flags
 
