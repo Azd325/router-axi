@@ -48,6 +48,21 @@ documentation; run the CLI for live router state.
   selects another agent skills parent directory.
 - `version` — CLI version.
 
+## Private values
+
+Values that can identify the owner or the network print only on explicit
+request. By default `status`, `overview`, `wan`, `dhcp`, `account`, `wifi`,
+`guest`, and `devices detail` print `<hidden>` for the serial number, public and
+LAN addresses, DNS servers, domain name, username, SSIDs, and device identity,
+in text and JSON. `calls`, `devices`, `leases`, and `forwards` print counts
+instead of rows (JSON: the list key holds `"<hidden>"`, with `total`,
+`summary`, and `next`). `event-log` replaces identifiers with placeholders such
+as `<mac>`.
+
+Pass `--show-private` only when the task needs the values themselves, and keep
+them out of anything published. Naming a private column in `--fields` reveals
+that column only.
+
 ## Confirmation-gated mutations
 
 - `wifi enable|disable` without `--confirm` only prints a preview with the
@@ -144,6 +159,7 @@ commands:
   session   print the offline session dashboard
   version   CLI version
 
+privacy: values that identify the owner or network are hidden, and lists print counts; --show-private prints them
 authentication: ROUTER_AXI_USERNAME and ROUTER_AXI_PASSWORD
 backup export passphrase: ROUTER_AXI_BACKUP_PASSWORD
 

@@ -308,7 +308,11 @@ func TestCompactCommands(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.command, func(t *testing.T) {
-			code, stdout, stderr := runTest(t, test.command)
+			args := []string{test.command}
+			if !slices.Contains([]string{"doctor", "traffic", "dsl"}, test.command) {
+				args = append(args, "--show-private")
+			}
+			code, stdout, stderr := runTest(t, args...)
 			if code != ExitOK || !strings.Contains(stdout, test.contains) || stderr != "" {
 				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 			}
@@ -406,7 +410,7 @@ func TestVersionAliasesRejectTrailingArguments(t *testing.T) {
 
 func TestUnknownFlagErrorIsSelfCorrecting(t *testing.T) {
 	for _, test := range []struct{ args, hint []string }{
-		{[]string{"wan", "--stat"}, []string{"valid flags for wan: --host, --json, --help"}},
+		{[]string{"wan", "--stat"}, []string{"valid flags for wan: --host, --json, --show-private, --help"}},
 		{[]string{"watch", "--stats"}, []string{"valid flags for watch: --host, --json, --interval, --count, --help"}},
 		{[]string{"wifi", "enable", "--conform"}, []string{"valid flags for wifi: --host, --json, --instance, --confirm, --help"}},
 		{[]string{"backup", "--out"}, []string{"valid flags for backup: --host, --json, --output, --force, --help"}},
@@ -428,7 +432,7 @@ func TestContextualFlagErrorsRespectCommandAction(t *testing.T) {
 		requireMsg bool
 	}{
 		{args: []string{"version", "--host", "router.test"}, want: "--host is not valid for version", requireMsg: true},
-		{args: []string{"wifi", "--bogus"}, want: "valid flags for wifi: --host, --json, --fields, --help", unwanted: "--instance, --confirm"},
+		{args: []string{"wifi", "--bogus"}, want: "valid flags for wifi: --host, --json, --show-private, --fields, --help", unwanted: "--instance, --confirm"},
 		{args: []string{"wifi", "enable", "--bogus"}, want: "valid flags for wifi: --host, --json, --instance, --confirm, --help", requireMsg: true},
 	} {
 		code, stdout, stderr := runTest(t, test.args...)
@@ -530,7 +534,7 @@ func TestDoctorPreservesPartialReportOnFailure(t *testing.T) {
 }
 
 func TestOverviewJSONIsDeterministic(t *testing.T) {
-	code, stdout, stderr := runTest(t, "overview", "--json")
+	code, stdout, stderr := runTest(t, "overview", "--json", "--show-private")
 	want := `{"router":{"manufacturer":"AVM","model":"FRITZ!Box 7590 AX","serial":"","software_version":"8.02","hardware_version":"","uptime_seconds":93784},"wan":{"status":"Connected","external_ip":"203.0.113.42","ip_family":"ipv4","uptime_seconds":86400,"last_error":"ERROR_NONE"},"traffic":{"total_download_bytes":12345678901,"total_upload_bytes":987654321,"observed_at":"2025-03-08T09:11:12Z"}}` + "\n"
 	if code != ExitOK || stdout != want || stderr != "" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
@@ -552,13 +556,13 @@ func TestOverviewFailureProducesStructuredError(t *testing.T) {
 func TestCallsAreCompactByDefault(t *testing.T) {
 	application := New(func(Config) (Reader, error) { return manyCallsReader{}, nil }, func(string) string { return "" })
 	var stdout, stderr bytes.Buffer
-	code := application.Run(t.Context(), []string{"calls"}, &stdout, &stderr)
+	code := application.Run(t.Context(), []string{"calls", "--show-private"}, &stdout, &stderr)
 	if code != ExitOK || !strings.Contains(stdout.String(), "calls[100]") || !strings.Contains(stdout.String(), "omitted: 3") || !strings.Contains(stdout.String(), "calls --all") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 
 	stdout.Reset()
-	code = application.Run(t.Context(), []string{"calls", "--all"}, &stdout, &stderr)
+	code = application.Run(t.Context(), []string{"calls", "--all", "--show-private"}, &stdout, &stderr)
 	if code != ExitOK || !strings.Contains(stdout.String(), "calls[103]") || strings.Contains(stdout.String(), "omitted:") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
@@ -567,13 +571,13 @@ func TestCallsAreCompactByDefault(t *testing.T) {
 func TestDevicesAreCompactByDefault(t *testing.T) {
 	application := New(func(Config) (Reader, error) { return manyDevicesReader{}, nil }, func(string) string { return "" })
 	var stdout, stderr bytes.Buffer
-	code := application.Run(t.Context(), []string{"devices"}, &stdout, &stderr)
+	code := application.Run(t.Context(), []string{"devices", "--show-private"}, &stdout, &stderr)
 	if code != ExitOK || !strings.Contains(stdout.String(), "devices[100]") || !strings.Contains(stdout.String(), "omitted: 3") || !strings.Contains(stdout.String(), "devices --all") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 
 	stdout.Reset()
-	code = application.Run(t.Context(), []string{"devices", "--all"}, &stdout, &stderr)
+	code = application.Run(t.Context(), []string{"devices", "--all", "--show-private"}, &stdout, &stderr)
 	if code != ExitOK || !strings.Contains(stdout.String(), "devices[103]") || strings.Contains(stdout.String(), "omitted:") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
@@ -587,13 +591,13 @@ func TestDefaultListLimitBoundary(t *testing.T) {
 		nextHint string
 	}{
 		{100, "devices[100]", "", ""},
-		{101, "devices[100]", "omitted: 1", "next[2]: router-axi devices --all,router-axi devices detail --ip <ip>"},
+		{101, "devices[100]", "omitted: 1", "next[2]: router-axi devices --all --show-private,router-axi devices detail --ip <ip> --show-private"},
 	} {
 		application := New(func(Config) (Reader, error) {
 			return boundedDevicesReader{count: test.count}, nil
 		}, func(string) string { return "" })
 		var stdout, stderr bytes.Buffer
-		code := application.Run(t.Context(), []string{"devices"}, &stdout, &stderr)
+		code := application.Run(t.Context(), []string{"devices", "--show-private"}, &stdout, &stderr)
 		out := stdout.String()
 		if code != ExitOK || stderr.Len() != 0 || !strings.Contains(out, test.header) {
 			t.Fatalf("count=%d code=%d stdout=%q stderr=%q", test.count, code, out, stderr.String())
@@ -634,7 +638,7 @@ func TestDevicesCapabilityAbsenceIsExplicit(t *testing.T) {
 }
 
 func TestDevicesJSONIsDeterministic(t *testing.T) {
-	code, stdout, stderr := runTest(t, "devices", "--json")
+	code, stdout, stderr := runTest(t, "devices", "--json", "--show-private")
 	want := `{"devices":[{"name":"sanitized-device","ip_address":"192.0.2.10","mac_address":"02:00:00:00:00:10","interface_type":"Ethernet","active":true}],"total":1,"omitted":0}` + "\n"
 	if code != ExitOK || stdout != want || stderr != "" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
@@ -657,7 +661,7 @@ func (fakeReaderWithoutObservation) Traffic(context.Context) (tr064.Traffic, err
 }
 
 func TestWANDetailOutputContractAndCompactWANRegression(t *testing.T) {
-	code, stdout, stderr := runTest(t, "wan")
+	code, stdout, stderr := runTest(t, "wan", "--show-private")
 	wantWAN := "wan:\n  status: Connected\n  external_ip: 203.0.113.42\n  ip_family: ipv4\n  uptime: 1d 00h 00m\n  last_error: ERROR_NONE\nnext: router-axi traffic\n"
 	if code != ExitOK || stdout != wantWAN || stderr != "" {
 		t.Fatalf("wan code=%d stdout=%q stderr=%q", code, stdout, stderr)
@@ -666,8 +670,8 @@ func TestWANDetailOutputContractAndCompactWANRegression(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"wan", "detail"}, "wan_detail:\n  access_type: Cable\n  physical_link_status: Up\n  max_download_bits_per_second: 1100000000\n  max_upload_bits_per_second: 55000000\n  router_reported_download_bytes_per_second: unknown\n  router_reported_upload_bytes_per_second: unknown\n  total_download_bytes: 12345678901\n  total_upload_bytes: 987654321\n  dns_servers: 192.0.2.53,192.0.2.54\n  total_download_packets: 123456\n  total_upload_packets: 98765\n  sync_download_bits_per_second: 1100000000\n  sync_upload_bits_per_second: 55000000\n  tariff_download_bits_per_second: 1000000000\n  tariff_upload_bits_per_second: 50000000\n  provider: \"Synthetic Provider\"\n  sync_groups[1]{index,max_download_bytes_per_second,max_upload_bytes_per_second,ds_current_bytes_per_second,mc_current_bytes_per_second,upload_bytes_per_second,realtime_upload_bytes_per_second,high_upload_bytes_per_second,default_upload_bytes_per_second,low_upload_bytes_per_second}:\n    0,125000000,6250000,\"100,200\",\"2500000,2000000\",\"125000,120000\",\"1000,0\",\"2000,1000\",\"120000,118000\",\"2000,1000\"\n  connection_service: WANIPConnection\n  connection:\n    type: IP_Routed\n    ipv6_status: unknown\n  nat:\n    enabled: true\n    rsip_available: false\n  link_layer_max_bit_rates: not_applicable\n  disconnect_prevention: not_applicable\n"},
-		{[]string{"wan", "detail", "--json"}, `{"access_type":"Cable","physical_link_status":"Up","max_download_bits_per_second":1100000000,"max_upload_bits_per_second":55000000,"router_reported_download_bytes_per_second":null,"router_reported_upload_bytes_per_second":null,"total_download_bytes":12345678901,"total_upload_bytes":987654321,"dns_servers":["192.0.2.53","192.0.2.54"],"total_download_packets":123456,"total_upload_packets":98765,"sync_download_bits_per_second":1100000000,"sync_upload_bits_per_second":55000000,"tariff_download_bits_per_second":1000000000,"tariff_upload_bits_per_second":50000000,"provider":"Synthetic Provider","sync_groups":[{"index":0,"max_download_bytes_per_second":125000000,"max_upload_bytes_per_second":6250000,"ds_current_bytes_per_second":[100,200],"mc_current_bytes_per_second":[2500000,2000000],"upload_bytes_per_second":[125000,120000],"realtime_upload_bytes_per_second":[1000,0],"high_upload_bytes_per_second":[2000,1000],"default_upload_bytes_per_second":[120000,118000],"low_upload_bytes_per_second":[2000,1000]}],"connection_service":"WANIPConnection","connection":{"type":"IP_Routed","ipv6_status":null},"nat":{"enabled":true,"rsip_available":false},"link_layer_max_bit_rates":null,"disconnect_prevention":null}` + "\n"},
+		{[]string{"wan", "detail", "--show-private"}, "wan_detail:\n  access_type: Cable\n  physical_link_status: Up\n  max_download_bits_per_second: 1100000000\n  max_upload_bits_per_second: 55000000\n  router_reported_download_bytes_per_second: unknown\n  router_reported_upload_bytes_per_second: unknown\n  total_download_bytes: 12345678901\n  total_upload_bytes: 987654321\n  dns_servers: 192.0.2.53,192.0.2.54\n  total_download_packets: 123456\n  total_upload_packets: 98765\n  sync_download_bits_per_second: 1100000000\n  sync_upload_bits_per_second: 55000000\n  tariff_download_bits_per_second: 1000000000\n  tariff_upload_bits_per_second: 50000000\n  provider: \"Synthetic Provider\"\n  sync_groups[1]{index,max_download_bytes_per_second,max_upload_bytes_per_second,ds_current_bytes_per_second,mc_current_bytes_per_second,upload_bytes_per_second,realtime_upload_bytes_per_second,high_upload_bytes_per_second,default_upload_bytes_per_second,low_upload_bytes_per_second}:\n    0,125000000,6250000,\"100,200\",\"2500000,2000000\",\"125000,120000\",\"1000,0\",\"2000,1000\",\"120000,118000\",\"2000,1000\"\n  connection_service: WANIPConnection\n  connection:\n    type: IP_Routed\n    ipv6_status: unknown\n  nat:\n    enabled: true\n    rsip_available: false\n  link_layer_max_bit_rates: not_applicable\n  disconnect_prevention: not_applicable\n"},
+		{[]string{"wan", "detail", "--json", "--show-private"}, `{"access_type":"Cable","physical_link_status":"Up","max_download_bits_per_second":1100000000,"max_upload_bits_per_second":55000000,"router_reported_download_bytes_per_second":null,"router_reported_upload_bytes_per_second":null,"total_download_bytes":12345678901,"total_upload_bytes":987654321,"dns_servers":["192.0.2.53","192.0.2.54"],"total_download_packets":123456,"total_upload_packets":98765,"sync_download_bits_per_second":1100000000,"sync_upload_bits_per_second":55000000,"tariff_download_bits_per_second":1000000000,"tariff_upload_bits_per_second":50000000,"provider":"Synthetic Provider","sync_groups":[{"index":0,"max_download_bytes_per_second":125000000,"max_upload_bytes_per_second":6250000,"ds_current_bytes_per_second":[100,200],"mc_current_bytes_per_second":[2500000,2000000],"upload_bytes_per_second":[125000,120000],"realtime_upload_bytes_per_second":[1000,0],"high_upload_bytes_per_second":[2000,1000],"default_upload_bytes_per_second":[120000,118000],"low_upload_bytes_per_second":[2000,1000]}],"connection_service":"WANIPConnection","connection":{"type":"IP_Routed","ipv6_status":null},"nat":{"enabled":true,"rsip_available":false},"link_layer_max_bit_rates":null,"disconnect_prevention":null}` + "\n"},
 	} {
 		code, stdout, stderr := runTest(t, test.args...)
 		if code != ExitOK || stdout != test.want || stderr != "" {
@@ -755,8 +759,8 @@ func TestWiFiOutputContract(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"wifi"}, "radios[1]{ssid,enabled,band,channel,associated_devices}:\n  synthetic-ap,true,\"2400\",6,2\nnext: router-axi wifi detail\n"},
-		{[]string{"wifi", "--json"}, `{"radios":[{"service_id":"urn:WLANConfiguration-com:serviceId:WLANConfiguration1","ssid":"synthetic-ap","enabled":true,"channel":6,"band":"2400","standard":"ax","associated_devices":2,"security_mode":"11i"}],"total":1}` + "\n"},
+		{[]string{"wifi", "--show-private"}, "radios[1]{ssid,enabled,band,channel,associated_devices}:\n  synthetic-ap,true,\"2400\",6,2\nnext: router-axi wifi detail\n"},
+		{[]string{"wifi", "--json", "--show-private"}, `{"radios":[{"service_id":"urn:WLANConfiguration-com:serviceId:WLANConfiguration1","ssid":"synthetic-ap","enabled":true,"channel":6,"band":"2400","standard":"ax","associated_devices":2,"security_mode":"11i"}],"total":1}` + "\n"},
 	} {
 		code, stdout, stderr := runTest(t, test.args...)
 		if code != ExitOK || stdout != test.want || stderr != "" {
@@ -770,8 +774,8 @@ func TestGuestOutputContract(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"guest"}, "guests[1]{ssid,enabled,band,channel,associated_clients}:\n  synthetic-guest,true,\"5000\",36,1\nguest_configuration[1]{service_id,timeout_active,timeout,time_remain,no_forced_off,user_isolation}:\n  \"urn:WLANConfiguration-com:serviceId:WLANConfiguration2\",unknown,unknown,unknown,unknown,unknown\n"},
-		{[]string{"guest", "--json"}, `{"guests":[{"service_id":"urn:WLANConfiguration-com:serviceId:WLANConfiguration2","ssid":"synthetic-guest","enabled":true,"channel":36,"band":"5000","standard":"ax","associated_clients":1,"security_mode":"11iandWPA3","configuration":{"timeout_active":null,"timeout":null,"time_remain":null,"no_forced_off":null,"user_isolation":null}}],"total":1}` + "\n"},
+		{[]string{"guest", "--show-private"}, "guests[1]{ssid,enabled,band,channel,associated_clients}:\n  synthetic-guest,true,\"5000\",36,1\nguest_configuration[1]{service_id,timeout_active,timeout,time_remain,no_forced_off,user_isolation}:\n  \"urn:WLANConfiguration-com:serviceId:WLANConfiguration2\",unknown,unknown,unknown,unknown,unknown\n"},
+		{[]string{"guest", "--json", "--show-private"}, `{"guests":[{"service_id":"urn:WLANConfiguration-com:serviceId:WLANConfiguration2","ssid":"synthetic-guest","enabled":true,"channel":36,"band":"5000","standard":"ax","associated_clients":1,"security_mode":"11iandWPA3","configuration":{"timeout_active":null,"timeout":null,"time_remain":null,"no_forced_off":null,"user_isolation":null}}],"total":1}` + "\n"},
 	} {
 		code, stdout, stderr := runTest(t, test.args...)
 		if code != ExitOK || stdout != test.want || stderr != "" {
@@ -827,7 +831,7 @@ func TestGuestFlagsAndHelp(t *testing.T) {
 		}
 	}
 	code, stdout, stderr := runTest(t, "guest", "--help")
-	if code != ExitOK || stdout != "usage: router-axi guest [--fields NAMES] [--host ADDRESS] [--json] [--help]\nRead-only documented guest Wi-Fi inspection: public SSID, aggregate radio state, and raw timeout/isolation configuration; never keys, BSSIDs, or client details. Default columns: ssid,enabled,band,channel,associated_clients; --fields takes comma-separated columns from service_id,ssid,enabled,channel,band,standard,associated_clients,security_mode; --json always reports every field.\nexamples: router-axi guest; router-axi guest --json; router-axi guest --fields service_id,ssid,standard\n" || stderr != "" {
+	if code != ExitOK || stdout != "usage: router-axi guest [--fields NAMES] [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only documented guest Wi-Fi inspection: public SSID, aggregate radio state, and raw timeout/isolation configuration; never keys, BSSIDs, or client details. Default columns: ssid,enabled,band,channel,associated_clients; --fields takes comma-separated columns from service_id,ssid,enabled,channel,band,standard,associated_clients,security_mode; --json always reports every field.\nSSIDs print as <hidden> unless --show-private is given or --fields names ssid.\nexamples: router-axi guest; router-axi guest --json; router-axi guest --fields service_id,ssid,standard\n" || stderr != "" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
@@ -903,7 +907,7 @@ func TestWiFiClientPrivacyBoundary(t *testing.T) {
 				_, _ = io.WriteString(w, "<Envelope><Body>"+fields+"</Body></Envelope>")
 			}))
 			application := New(func(Config) (Reader, error) { return tr064.New(server.URL, "", "", server.Client()) }, func(string) string { return "" })
-			args := []string{"wifi"}
+			args := []string{"wifi", "--show-private"}
 			if jsonOutput {
 				args = append(args, "--json")
 			}
@@ -956,7 +960,7 @@ func TestWiFiFlagsAndHelp(t *testing.T) {
 		}
 	}
 	code, stdout, stderr := runTest(t, "wifi", "--help")
-	if code != ExitOK || stdout != "usage: router-axi wifi [--fields NAMES] [detail [--instance N]] [--host ADDRESS] [--json] [enable|disable [--instance N] --confirm] [--help]\nRead-only Wi-Fi radio inspection. Default columns: ssid,enabled,band,channel,associated_devices; --fields takes comma-separated columns from service_id,ssid,enabled,channel,band,standard,associated_devices,security_mode; --json always reports every field. wifi detail reports one radio's safe documented properties. wifi enable|disable changes one radio: --instance N (1 or greater; required when the router advertises more than one radio), preview without --confirm.\nexamples: router-axi wifi; router-axi wifi --fields service_id,ssid; router-axi wifi detail --instance 1; router-axi wifi disable --instance 1 --confirm\n" || stderr != "" {
+	if code != ExitOK || stdout != "usage: router-axi wifi [--fields NAMES] [detail [--instance N]] [--host ADDRESS] [--json] [enable|disable [--instance N] --confirm] [--show-private] [--help]\nRead-only Wi-Fi radio inspection. Default columns: ssid,enabled,band,channel,associated_devices; --fields takes comma-separated columns from service_id,ssid,enabled,channel,band,standard,associated_devices,security_mode; --json always reports every field. wifi detail reports one radio's safe documented properties. wifi enable|disable changes one radio: --instance N (1 or greater; required when the router advertises more than one radio), preview without --confirm.\nSSIDs print as <hidden> unless --show-private is given or --fields names ssid.\nexamples: router-axi wifi; router-axi wifi --fields service_id,ssid; router-axi wifi detail --instance 1; router-axi wifi disable --instance 1 --confirm\n" || stderr != "" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 	for action, want := range map[string]string{
@@ -1079,8 +1083,8 @@ func TestWiFiDetailStructuredErrors(t *testing.T) {
 
 func TestCallsAndDevicesHelp(t *testing.T) {
 	for command, want := range map[string]string{
-		"calls":   "usage: router-axi calls [--all] [--fields NAMES] [--host ADDRESS] [--json] [--help]\nRead-only call history. Defaults to the 100 most recent entries; --all lists everything. No required arguments. --fields takes comma-separated columns from id,direction,remote,name,date,duration (default: all); --json always reports every field.\nexamples: router-axi calls; router-axi calls --all; router-axi calls --fields date,duration; router-axi calls --all --json\n",
-		"devices": "usage: router-axi devices [--all] [--fields NAMES] [detail --ip ADDRESS] [--host ADDRESS] [--json] [--help]\nRead-only connected and remembered LAN clients. Defaults to 100 entries; --all lists everything. No required arguments. --fields takes comma-separated columns from name,ip_address,mac_address,interface_type,active (default: all); --json always reports every field. devices detail reports one device selected by its IPv4 address.\nexamples: router-axi devices; router-axi devices --all --json; router-axi devices --fields name,ip_address; router-axi devices detail --ip 192.0.2.20\n",
+		"calls":   "usage: router-axi calls [--all] [--fields NAMES] [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only call history. Defaults to the 100 most recent entries; --all lists everything. No required arguments. --fields takes comma-separated columns from id,direction,remote,name,date,duration (default: all); --json always reports every field.\nWithout --show-private or --fields, prints counts by direction. --fields prints rows; remote, name, and device stay <hidden> unless named.\nexamples: router-axi calls; router-axi calls --all; router-axi calls --fields date,duration; router-axi calls --all --json\n",
+		"devices": "usage: router-axi devices [--all] [--fields NAMES] [detail --ip ADDRESS] [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only connected and remembered LAN clients. Defaults to 100 entries; --all lists everything. No required arguments. --fields takes comma-separated columns from name,ip_address,mac_address,interface_type,active (default: all); --json always reports every field. devices detail reports one device selected by its IPv4 address.\nWithout --show-private or --fields, prints counts by state and interface. --fields prints rows; name, ip_address, and mac_address stay <hidden> unless named.\nexamples: router-axi devices; router-axi devices --all --json; router-axi devices --fields name,ip_address; router-axi devices detail --ip 192.0.2.20\n",
 	} {
 		code, stdout, stderr := runTest(t, command, "--help")
 		if code != ExitOK || stdout != want || stderr != "" {
@@ -1100,8 +1104,8 @@ func TestForwardsOutputContract(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"forwards"}, "forwards[2]{enabled,protocol,external_port,internal_client,internal_port}:\n  true,\"TCP,UDP\",8443,192.0.2.10,443\n  false,UDP,5353,192.0.2.11,5353\n"},
-		{[]string{"forwards", "--json"}, `{"forwards":[{"enabled":true,"protocol":"TCP,UDP","external_port":8443,"internal_client":"192.0.2.10","internal_port":443,"description":"synthetic, \"service\"","remote_host":"198.51.100.10"},{"enabled":false,"protocol":"UDP","external_port":5353,"internal_client":"192.0.2.11","internal_port":5353,"description":"synthetic\nservice","remote_host":"","lease_duration":0}],"total":2,"omitted":0}` + "\n"},
+		{[]string{"forwards", "--show-private"}, "forwards[2]{enabled,protocol,external_port,internal_client,internal_port}:\n  true,\"TCP,UDP\",8443,192.0.2.10,443\n  false,UDP,5353,192.0.2.11,5353\n"},
+		{[]string{"forwards", "--json", "--show-private"}, `{"forwards":[{"enabled":true,"protocol":"TCP,UDP","external_port":8443,"internal_client":"192.0.2.10","internal_port":443,"description":"synthetic, \"service\"","remote_host":"198.51.100.10"},{"enabled":false,"protocol":"UDP","external_port":5353,"internal_client":"192.0.2.11","internal_port":5353,"description":"synthetic\nservice","remote_host":"","lease_duration":0}],"total":2,"omitted":0}` + "\n"},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := application.Run(t.Context(), test.args, &stdout, &stderr)
@@ -1122,10 +1126,10 @@ func TestForwardsAreBoundedAndEmptyIsExplicit(t *testing.T) {
 		contains []string
 		absent   string
 	}{
-		{[]string{"forwards"}, []string{"forwards[100]", "omitted: 3", "forwards --all"}, "forwards[103]"},
-		{[]string{"forwards", "--all"}, []string{"forwards[103]"}, "omitted:"},
-		{[]string{"forwards", "--json"}, []string{`"total":103,"omitted":3`}, `"external_port":8102`},
-		{[]string{"forwards", "--all", "--json"}, []string{`"total":103,"omitted":0`, `"external_port":8102`}, ""},
+		{[]string{"forwards", "--show-private"}, []string{"forwards[100]", "omitted: 3", "forwards --all"}, "forwards[103]"},
+		{[]string{"forwards", "--all", "--show-private"}, []string{"forwards[103]"}, "omitted:"},
+		{[]string{"forwards", "--json", "--show-private"}, []string{`"total":103,"omitted":3`}, `"external_port":8102`},
+		{[]string{"forwards", "--all", "--json", "--show-private"}, []string{`"total":103,"omitted":0`, `"external_port":8102`}, ""},
 	} {
 		var out, errout bytes.Buffer
 		code := application.Run(t.Context(), test.args, &out, &errout)
@@ -1148,8 +1152,8 @@ func TestForwardsAreBoundedAndEmptyIsExplicit(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"forwards"}, "forwards: no port forwards found\n"},
-		{[]string{"forwards", "--json"}, "{\"forwards\":[],\"total\":0,\"omitted\":0}\n"},
+		{[]string{"forwards", "--show-private"}, "forwards: no port forwards found\n"},
+		{[]string{"forwards", "--json", "--show-private"}, "{\"forwards\":[],\"total\":0,\"omitted\":0}\n"},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := empty.Run(t.Context(), test.args, &stdout, &stderr)
@@ -1238,7 +1242,7 @@ func TestForwardsClientOutputBoundary(t *testing.T) {
 				}
 			}))
 			application := New(func(Config) (Reader, error) { return tr064.New(server.URL, "", "", server.Client()) }, func(string) string { return "" })
-			args := []string{"forwards"}
+			args := []string{"forwards", "--show-private"}
 			if jsonOutput {
 				args = append(args, "--json")
 			} else {
@@ -1270,7 +1274,7 @@ func TestForwardsFlagsAndHelp(t *testing.T) {
 		}
 	}
 	code, stdout, stderr := runTest(t, "forwards", "--help")
-	if code != ExitOK || stdout != "usage: router-axi forwards [--all] [--fields NAMES] [--host ADDRESS] [--json] [--help]\nRead-only port-forwarding rules. Defaults to 100 entries; --all lists everything. No required arguments. Default columns: enabled,protocol,external_port,internal_client,internal_port; --fields takes comma-separated columns from enabled,protocol,external_port,internal_client,internal_port,description,remote_host,lease_duration; --json always reports every field.\nexamples: router-axi forwards; router-axi forwards --all --json; router-axi forwards --fields external_port,description\n" || stderr != "" {
+	if code != ExitOK || stdout != "usage: router-axi forwards [--all] [--fields NAMES] [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only port-forwarding rules. Defaults to 100 entries; --all lists everything. No required arguments. Row columns with --show-private: enabled,protocol,external_port,internal_client,internal_port; --fields takes comma-separated columns from enabled,protocol,external_port,internal_client,internal_port,description,remote_host,lease_duration; --json always reports every field.\nWithout --show-private or --fields, prints counts by state and protocol. --fields prints rows; internal_client, description, and remote_host stay <hidden> unless named.\nexamples: router-axi forwards; router-axi forwards --all --json; router-axi forwards --fields external_port,description\n" || stderr != "" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }
@@ -1340,8 +1344,8 @@ func TestLeasesOutputContract(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"leases"}, "leases[2]{name,ip_address,mac_address,active}:\n  sanitized-static-device,192.0.2.10,\"02:00:00:00:00:10\",true\n  \"\",192.0.2.20,\"02:00:00:00:00:20\",false\n"},
-		{[]string{"leases", "--json"}, `{"leases":[{"name":"sanitized-static-device","ip_address":"192.0.2.10","mac_address":"02:00:00:00:00:10","address_source":"Static","interface_type":"Ethernet","active":true},{"ip_address":"192.0.2.20","mac_address":"02:00:00:00:00:20","address_source":"DHCP","lease_time_remaining":3600,"interface_type":"802.11","active":false}],"total":2,"omitted":0}` + "\n"},
+		{[]string{"leases", "--show-private"}, "leases[2]{name,ip_address,mac_address,active}:\n  sanitized-static-device,192.0.2.10,\"02:00:00:00:00:10\",true\n  \"\",192.0.2.20,\"02:00:00:00:00:20\",false\n"},
+		{[]string{"leases", "--json", "--show-private"}, `{"leases":[{"name":"sanitized-static-device","ip_address":"192.0.2.10","mac_address":"02:00:00:00:00:10","address_source":"Static","interface_type":"Ethernet","active":true},{"ip_address":"192.0.2.20","mac_address":"02:00:00:00:00:20","address_source":"DHCP","lease_time_remaining":3600,"interface_type":"802.11","active":false}],"total":2,"omitted":0}` + "\n"},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := New(func(Config) (Reader, error) { return fakeReader{}, nil }, func(string) string { return "" }).Run(t.Context(), test.args, &stdout, &stderr)
@@ -1356,8 +1360,8 @@ func TestDHCPOutputContract(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"dhcp"}, "dhcp:\n  server_configurable: true\n  server_enabled: true\n  relay_enabled: false\n  address_range_start: 192.0.2.20\n  address_range_end: 192.0.2.200\n  subnet_mask: 255.255.255.0\n  routers: 192.0.2.1\n  dns_servers: 192.0.2.1,192.0.2.53\n  domain_name: synthetic.test\n"},
-		{[]string{"dhcp", "--json"}, `{"server_configurable":true,"server_enabled":true,"relay_enabled":false,"address_range_start":"192.0.2.20","address_range_end":"192.0.2.200","subnet_mask":"255.255.255.0","routers":["192.0.2.1"],"dns_servers":["192.0.2.1","192.0.2.53"],"domain_name":"synthetic.test"}` + "\n"},
+		{[]string{"dhcp", "--show-private"}, "dhcp:\n  server_configurable: true\n  server_enabled: true\n  relay_enabled: false\n  address_range_start: 192.0.2.20\n  address_range_end: 192.0.2.200\n  subnet_mask: 255.255.255.0\n  routers: 192.0.2.1\n  dns_servers: 192.0.2.1,192.0.2.53\n  domain_name: synthetic.test\n"},
+		{[]string{"dhcp", "--json", "--show-private"}, `{"server_configurable":true,"server_enabled":true,"relay_enabled":false,"address_range_start":"192.0.2.20","address_range_end":"192.0.2.200","subnet_mask":"255.255.255.0","routers":["192.0.2.1"],"dns_servers":["192.0.2.1","192.0.2.53"],"domain_name":"synthetic.test"}` + "\n"},
 	} {
 		code, stdout, stderr := runTest(t, test.args...)
 		if code != ExitOK || stdout != test.want || stderr != "" {
@@ -1371,8 +1375,8 @@ func TestDHCPOutputUnknownConfigurableState(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"dhcp"}, "dhcp:\n  server_configurable: unknown\n  server_enabled: true\n  relay_enabled: false\n  address_range_start: 192.0.2.20\n  address_range_end: 192.0.2.200\n  subnet_mask: 255.255.255.0\n  routers: 192.0.2.1\n  dns_servers: 192.0.2.1,192.0.2.53\n  domain_name: synthetic.test\n"},
-		{[]string{"dhcp", "--json"}, `{"server_configurable":null,"server_enabled":true,"relay_enabled":false,"address_range_start":"192.0.2.20","address_range_end":"192.0.2.200","subnet_mask":"255.255.255.0","routers":["192.0.2.1"],"dns_servers":["192.0.2.1","192.0.2.53"],"domain_name":"synthetic.test"}` + "\n"},
+		{[]string{"dhcp", "--show-private"}, "dhcp:\n  server_configurable: unknown\n  server_enabled: true\n  relay_enabled: false\n  address_range_start: 192.0.2.20\n  address_range_end: 192.0.2.200\n  subnet_mask: 255.255.255.0\n  routers: 192.0.2.1\n  dns_servers: 192.0.2.1,192.0.2.53\n  domain_name: synthetic.test\n"},
+		{[]string{"dhcp", "--json", "--show-private"}, `{"server_configurable":null,"server_enabled":true,"relay_enabled":false,"address_range_start":"192.0.2.20","address_range_end":"192.0.2.200","subnet_mask":"255.255.255.0","routers":["192.0.2.1"],"dns_servers":["192.0.2.1","192.0.2.53"],"domain_name":"synthetic.test"}` + "\n"},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := New(func(Config) (Reader, error) { return fakeReaderWithoutDHCPConfig{}, nil }, func(string) string { return "" }).Run(t.Context(), test.args, &stdout, &stderr)
@@ -1399,7 +1403,7 @@ func TestDSLOutputContract(t *testing.T) {
 
 func TestDHCPHelpAndFlags(t *testing.T) {
 	code, stdout, stderr := runTest(t, "dhcp", "--help")
-	want := "usage: router-axi dhcp [--host ADDRESS] [--json] [--help]\nRead-only DHCP server configuration from documented LANHostConfigManagement actions advertised by the router. Reports server state and available range, subnet, router, DNS, and domain settings; never reservation inventory.\nexamples: router-axi dhcp; router-axi dhcp --json\n"
+	want := "usage: router-axi dhcp [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only DHCP server configuration from documented LANHostConfigManagement actions advertised by the router. Reports server state and available range, subnet, router, DNS, and domain settings; never reservation inventory.\nRange addresses, routers, DNS servers, and the domain name print as <hidden> unless --show-private is given.\nexamples: router-axi dhcp; router-axi dhcp --json\n"
 	if code != ExitOK || stdout != want || stderr != "" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
@@ -1442,8 +1446,8 @@ func TestLeasesAreBounded(t *testing.T) {
 		contains []string
 		absent   string
 	}{
-		{[]string{"leases"}, []string{"leases[100]", "omitted: 3", "leases --all"}, "leases[103]"},
-		{[]string{"leases", "--all"}, []string{"leases[103]"}, "omitted:"},
+		{[]string{"leases", "--show-private"}, []string{"leases[100]", "omitted: 3", "leases --all"}, "leases[103]"},
+		{[]string{"leases", "--all", "--show-private"}, []string{"leases[103]"}, "omitted:"},
 	} {
 		var stdout, stderr bytes.Buffer
 		code := application.Run(t.Context(), test.args, &stdout, &stderr)
@@ -1461,7 +1465,7 @@ func TestLeasesAreBounded(t *testing.T) {
 func TestLeasesJSONBounds(t *testing.T) {
 	application := New(func(Config) (Reader, error) { return manyLeasesReader{}, nil }, func(string) string { return "" })
 	for _, all := range []bool{false, true} {
-		args := []string{"leases", "--json"}
+		args := []string{"leases", "--json", "--show-private"}
 		count := 100
 		if all {
 			args = append(args, "--all")
@@ -1553,7 +1557,7 @@ func TestLeasesClientOutputBoundary(t *testing.T) {
 				}
 			}))
 			application := New(func(Config) (Reader, error) { return tr064.New(server.URL, "", "", server.Client()) }, func(string) string { return "" })
-			args := []string{"leases"}
+			args := []string{"leases", "--show-private"}
 			if jsonOutput {
 				args = append(args, "--json")
 			}
@@ -1583,7 +1587,7 @@ func TestLeasesFlagsAndHelp(t *testing.T) {
 		}
 	}
 	code, stdout, stderr := runTest(t, "leases", "--help")
-	if code != ExitOK || stdout != "usage: router-axi leases [--all] [--fields NAMES] [--host ADDRESS] [--json] [--help]\nRead-only observed lease metadata from the Hosts table: name, addresses, address source, and remaining lease time. Defaults to 100 entries; --all lists everything. No required arguments. Default columns: name,ip_address,mac_address,active; --fields takes comma-separated columns from name,ip_address,mac_address,address_source,lease_time_remaining,interface_type,active; --json always reports every field.\nexamples: router-axi leases; router-axi leases --all --json; router-axi leases --fields name,ip_address,lease_time_remaining\n" || stderr != "" {
+	if code != ExitOK || stdout != "usage: router-axi leases [--all] [--fields NAMES] [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only observed lease metadata from the Hosts table: name, addresses, address source, and remaining lease time. Defaults to 100 entries; --all lists everything. No required arguments. Row columns with --show-private: name,ip_address,mac_address,active; --fields takes comma-separated columns from name,ip_address,mac_address,address_source,lease_time_remaining,interface_type,active; --json always reports every field.\nWithout --show-private or --fields, prints counts by state and interface. --fields prints rows; name, ip_address, and mac_address stay <hidden> unless named.\nexamples: router-axi leases; router-axi leases --all --json; router-axi leases --fields name,ip_address,lease_time_remaining\n" || stderr != "" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 }

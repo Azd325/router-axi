@@ -233,7 +233,19 @@ func hostFlag(host string) string {
 	return " --host " + shellWord(host)
 }
 
+// hintCommand carries an explicit --show-private into hints that run the same
+// command again.
 func hintCommand(opts options, args string) string {
+	tokens := strings.Fields(args)
+	if opts.showPrivate && len(tokens) > 0 && tokens[0] == opts.command {
+		target := options{command: tokens[0]}
+		if len(tokens) > 1 && !strings.HasPrefix(tokens[1], "-") {
+			target.action = tokens[1]
+		}
+		if showPrivateCommand(target) {
+			args += " --show-private"
+		}
+	}
 	return commandHint(args, opts.host, opts.fields)
 }
 

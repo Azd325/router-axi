@@ -1,0 +1,11 @@
+<?xml version="1.0"?>
+<DeviceLog>
+  <!-- Wording follows the router's German log messages; every identifier is invented. -->
+  <Event><id>1</id><group>net</group><date>01.01.26</date><time>10:00:00</time><msg>Internetverbindung wurde erfolgreich hergestellt. IP-Adresse: 203.0.113.42, DNS-Server: 198.51.100.53 und 2001:db8::53, Gateway: 203.0.113.1</msg></Event>
+  <Event><id>2</id><group>net</group><date>01.01.26</date><time>09:59:00</time><msg>IPv6-Präfix wurde erfolgreich bezogen. Neues Präfix: 2001:db8:abcd:ab00::/56.</msg></Event>
+  <Event><id>3</id><group>wlan</group><date>01.01.26</date><time>09:58:00</time><msg>WLAN-Gerät hat sich neu angemeldet (5 GHz), 866 Mbit/s, sanitized-device, IP 192.0.2.10, MAC 02:00:00:00:00:10.</msg></Event>
+  <Event><id>4</id><group>sys</group><date>01.01.26</date><time>09:57:00</time><msg>Anmeldung des Benutzers synthetic-account an der FRITZ!Box-Benutzeroberfläche von IP-Adresse 192.0.2.20.</msg></Event>
+  <Event><id>5</id><group>sys</group><date>01.01.26</date><time>09:56:00</time><msg>Anmeldung des Benutzers invented.person@example.test ist gescheitert. Adresse https://abc123synthetic.myfritz.net:49443 von sanitized-device.</msg></Event>
+  <Event><id>6</id><group>wlan</group><date>01.01.26</date><time>09:55:00</time><msg>Funknetz synthetic-guest wurde aktiviert, Gerät AA-BB-CC-00-11-22.</msg></Event>
+  <Event><id>7</id><group>fon</group><date>01.01.26</date><time>09:54:00</time><msg>Anmeldung der Internetrufnummer 77001 war erfolgreich. Anruf in Abwesenheit von +49 30 1234567 an 030987654.</msg></Event>
+</DeviceLog>

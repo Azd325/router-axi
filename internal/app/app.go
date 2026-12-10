@@ -92,18 +92,21 @@ type options struct {
 	mac                                        string
 	command, host, action, output, path, agent string
 	json, help, all, confirm, force            bool
-	instance                                   uint64
-	instanceSet                                bool
-	ip                                         netip.Addr
-	ipSet                                      bool
-	interval                                   time.Duration
-	count                                      int
-	intervalSet, countSet                      bool
-	flags                                      map[string]bool
-	versionFlag                                bool
-	group                                      string
-	limit                                      int
-	fields                                     []string
+	showPrivate                                bool
+	// hid records that the result has a value --show-private would print.
+	hid                   bool
+	instance              uint64
+	instanceSet           bool
+	ip                    netip.Addr
+	ipSet                 bool
+	interval              time.Duration
+	count                 int
+	intervalSet, countSet bool
+	flags                 map[string]bool
+	versionFlag           bool
+	group                 string
+	limit                 int
+	fields                []string
 }
 
 type callResult struct {
@@ -371,6 +374,10 @@ func (a *App) Run(ctx context.Context, args []string, stdout, stderr io.Writer) 
 			var calls []tr064.Call
 			calls, err = reader.Calls(ctx)
 			if err == nil {
+				if opts.summarizes(len(calls)) {
+					value = summarizeCalls(calls, opts)
+					break
+				}
 				total := len(calls)
 				if !opts.all && len(calls) > defaultListLimit {
 					calls = calls[:defaultListLimit]
@@ -405,6 +412,10 @@ func (a *App) Run(ctx context.Context, args []string, stdout, stderr io.Writer) 
 			var devices []tr064.Device
 			devices, err = reader.Devices(ctx)
 			if err == nil {
+				if opts.summarizes(len(devices)) {
+					value = summarizeDevices(devices, opts)
+					break
+				}
 				total := len(devices)
 				if !opts.all && len(devices) > defaultListLimit {
 					devices = devices[:defaultListLimit]
@@ -417,6 +428,10 @@ func (a *App) Run(ctx context.Context, args []string, stdout, stderr io.Writer) 
 			if err == nil {
 				if leases == nil {
 					leases = []tr064.Lease{}
+				}
+				if opts.summarizes(len(leases)) {
+					value = summarizeLeases(leases, opts)
+					break
 				}
 				total := len(leases)
 				if !opts.all && len(leases) > defaultListLimit {
@@ -435,6 +450,13 @@ func (a *App) Run(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		case "event-log":
 			var eventLog tr064.EventLog
 			eventLog, err = reader.EventLog(ctx, opts.group, opts.limit)
+			if err == nil && !opts.showPrivate && len(eventLog.Lines) > 0 {
+				var names []logName
+				names, err = routerNames(ctx, reader, a.getenv("ROUTER_AXI_USERNAME"))
+				if err == nil {
+					eventLog, opts.hid = redactEventLog(eventLog, names)
+				}
+			}
 			if err == nil {
 				eventLog.More = eventLogNext(opts, eventLog)
 			}
@@ -449,6 +471,10 @@ func (a *App) Run(ctx context.Context, args []string, stdout, stderr io.Writer) 
 			if err == nil {
 				if forwards == nil {
 					forwards = []tr064.Forward{}
+				}
+				if opts.summarizes(len(forwards)) {
+					value = summarizeForwards(forwards, opts)
+					break
 				}
 				total := len(forwards)
 				if !opts.all && len(forwards) > defaultListLimit {
@@ -468,7 +494,16 @@ func (a *App) Run(ctx context.Context, args []string, stdout, stderr io.Writer) 
 				return ExitInternal
 			}
 		}
+		var unread *unreadNamesError
+		if errors.As(err, &unread) {
+			spec := protocolError(unread.err, opts.host)
+			message := "event-log printed no line because the names to replace could not be read: " + spec.detail.Message
+			return writeError(stderr, opts.json, spec.exit, spec.detail.Code, message, revealHint(opts))
+		}
 		return renderProtocolError(stderr, opts, err)
+	}
+	if !mutation && opts.command != "event-log" {
+		value, opts.hid = redact(value, opts)
 	}
 	if opts.json {
 		return writeJSON(stdout, value)
@@ -539,6 +574,9 @@ func parse(args []string) (options, error) {
 		case "--help", "-h":
 			opts.flags["--help"] = true
 			opts.help = true
+		case "--show-private":
+			opts.flags["--show-private"] = true
+			opts.showPrivate = true
 		case "--all":
 			opts.flags["--all"] = true
 			opts.all = true
@@ -738,24 +776,24 @@ func validCommand(command string) bool {
 // commandHelp holds dedicated per-command help text: usage line, purpose,
 // flag defaults and bounds, and concrete examples.
 var commandHelp = map[string]string{
-	"event-log": "usage: router-axi event-log [--host ADDRESS] [--group GROUPS] [--limit N] [--json] [--help]\nBounded read-only router event text from DeviceInfo:X_AVM-DE_GetDeviceLogPath. Default groups: sys,net,wlan,usb (excludes telephony); --group accepts comma-separated sys,net,fon,wlan,usb; fon includes telephony. Default 100 lines, hard maximum 1000; download maximum 8 MiB. No redirects; HTTPS certificates are always verified. Text may contain usernames, client addresses, and explicitly requested call data.\nexamples: router-axi event-log; router-axi event-log --group sys,net --limit 1000 --json\n",
+	"event-log": "usage: router-axi event-log [--host ADDRESS] [--group GROUPS] [--limit N] [--json] [--show-private] [--help]\nBounded read-only router event text from DeviceInfo:X_AVM-DE_GetDeviceLogPath. Default groups: sys,net,wlan,usb (excludes telephony); --group accepts comma-separated sys,net,fon,wlan,usb; fon includes telephony. Default 100 lines, hard maximum 1000; download maximum 8 MiB. No redirects; HTTPS certificates are always verified. Text may contain usernames, client addresses, and explicitly requested call data.\nMAC and IP addresses, e-mail addresses, MyFRITZ host names, phone numbers, device names, usernames, and SSIDs print as placeholders such as <mac>; --show-private prints the router's lines. Only names the router reports, and the word after a user keyword, are recognized, so read the lines before sharing them. If the names cannot be read, no line prints.\nexamples: router-axi event-log; router-axi event-log --group sys,net --limit 1000 --json\n",
 
 	"wake":     "usage: router-axi wake MAC [--confirm] [--host ADDRESS] [--json] [--help]\nMAC is exactly one nonzero unicast address of six colon-separated hexadecimal octets. Without --confirm: preview only. With --confirm: send Hosts:X_AVM-DE_WakeOnLANByMACAddress once.\nReports router acceptance, not that the device woke. No device lookup, retries, or polling; a lost response is uncertain.\nexamples: router-axi wake 02:00:00:00:00:01; router-axi wake 02:00:00:00:00:01 --confirm\n",
 	"doctor":   "usage: router-axi doctor [--host ADDRESS] [--json] [--help]\nOne bounded read-only diagnosis: reachability, TR-064 availability, authentication, model and firmware, and candidate capabilities for most commands; guest, exposure, and wake are not reported.\nUnsupported optional capabilities are a successful diagnosis and include remediation; no command's actions are invoked beyond DeviceInfo:GetInfo.\nexamples: router-axi doctor; router-axi doctor --host 192.0.2.1 --json\n",
-	"status":   "usage: router-axi status [--host ADDRESS] [--json] [--help]\nRead-only router identity and firmware; the default command when no command is given.\nexamples: router-axi status; router-axi status --json\n",
-	"overview": "usage: router-axi overview [--host ADDRESS] [--json] [--help]\nRead-only combined view: router identity, WAN state, and traffic totals in one read.\nexamples: router-axi overview; router-axi overview --json\n",
-	"wan":      "usage: router-axi wan [detail] [--host ADDRESS] [--json] [reconnect [--confirm]] [--help]\nRead-only internet connection state: status, external address, IP family, uptime, and last error. Use wan detail for bounded physical-link properties, optional router-reported rates, totals, and DNS, and connection type, IPv6 status, NAT, and PPP disconnect prevention. wan reconnect drops the internet connection once: preview without --confirm.\nexamples: router-axi wan; router-axi wan --json; router-axi wan detail; router-axi wan reconnect\n",
+	"status":   "usage: router-axi status [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only router identity and firmware; the default command when no command is given.\nThe serial number prints as <hidden> unless --show-private is given.\nexamples: router-axi status; router-axi status --json\n",
+	"overview": "usage: router-axi overview [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only combined view: router identity, WAN state, and traffic totals in one read.\nThe serial number and external address print as <hidden> unless --show-private is given.\nexamples: router-axi overview; router-axi overview --json\n",
+	"wan":      "usage: router-axi wan [detail] [--host ADDRESS] [--json] [reconnect [--confirm]] [--show-private] [--help]\nRead-only internet connection state: status, external address, IP family, uptime, and last error. Use wan detail for bounded physical-link properties, optional router-reported rates, totals, and DNS, and connection type, IPv6 status, NAT, and PPP disconnect prevention. wan reconnect drops the internet connection once: preview without --confirm.\nThe external address, and the DNS servers of wan detail, print as <hidden> unless --show-private is given.\nexamples: router-axi wan; router-axi wan --json; router-axi wan detail; router-axi wan reconnect\n",
 	"traffic":  "usage: router-axi traffic [--host ADDRESS] [--json] [--help]\nRead-only total downloaded and uploaded byte counters with the observation time.\nexamples: router-axi traffic; router-axi traffic --json\n",
-	"calls":    "usage: router-axi calls [--all] [--fields NAMES] [--host ADDRESS] [--json] [--help]\nRead-only call history. Defaults to the 100 most recent entries; --all lists everything. No required arguments. --fields takes comma-separated columns from id,direction,remote,name,date,duration (default: all); --json always reports every field.\nexamples: router-axi calls; router-axi calls --all; router-axi calls --fields date,duration; router-axi calls --all --json\n",
-	"devices":  "usage: router-axi devices [--all] [--fields NAMES] [detail --ip ADDRESS] [--host ADDRESS] [--json] [--help]\nRead-only connected and remembered LAN clients. Defaults to 100 entries; --all lists everything. No required arguments. --fields takes comma-separated columns from name,ip_address,mac_address,interface_type,active (default: all); --json always reports every field. devices detail reports one device selected by its IPv4 address.\nexamples: router-axi devices; router-axi devices --all --json; router-axi devices --fields name,ip_address; router-axi devices detail --ip 192.0.2.20\n",
-	"leases":   "usage: router-axi leases [--all] [--fields NAMES] [--host ADDRESS] [--json] [--help]\nRead-only observed lease metadata from the Hosts table: name, addresses, address source, and remaining lease time. Defaults to 100 entries; --all lists everything. No required arguments. Default columns: name,ip_address,mac_address,active; --fields takes comma-separated columns from name,ip_address,mac_address,address_source,lease_time_remaining,interface_type,active; --json always reports every field.\nexamples: router-axi leases; router-axi leases --all --json; router-axi leases --fields name,ip_address,lease_time_remaining\n",
-	"dhcp":     "usage: router-axi dhcp [--host ADDRESS] [--json] [--help]\nRead-only DHCP server configuration from documented LANHostConfigManagement actions advertised by the router. Reports server state and available range, subnet, router, DNS, and domain settings; never reservation inventory.\nexamples: router-axi dhcp; router-axi dhcp --json\n",
+	"calls":    "usage: router-axi calls [--all] [--fields NAMES] [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only call history. Defaults to the 100 most recent entries; --all lists everything. No required arguments. --fields takes comma-separated columns from id,direction,remote,name,date,duration (default: all); --json always reports every field.\nWithout --show-private or --fields, prints counts by direction. --fields prints rows; remote, name, and device stay <hidden> unless named.\nexamples: router-axi calls; router-axi calls --all; router-axi calls --fields date,duration; router-axi calls --all --json\n",
+	"devices":  "usage: router-axi devices [--all] [--fields NAMES] [detail --ip ADDRESS] [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only connected and remembered LAN clients. Defaults to 100 entries; --all lists everything. No required arguments. --fields takes comma-separated columns from name,ip_address,mac_address,interface_type,active (default: all); --json always reports every field. devices detail reports one device selected by its IPv4 address.\nWithout --show-private or --fields, prints counts by state and interface. --fields prints rows; name, ip_address, and mac_address stay <hidden> unless named.\nexamples: router-axi devices; router-axi devices --all --json; router-axi devices --fields name,ip_address; router-axi devices detail --ip 192.0.2.20\n",
+	"leases":   "usage: router-axi leases [--all] [--fields NAMES] [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only observed lease metadata from the Hosts table: name, addresses, address source, and remaining lease time. Defaults to 100 entries; --all lists everything. No required arguments. Row columns with --show-private: name,ip_address,mac_address,active; --fields takes comma-separated columns from name,ip_address,mac_address,address_source,lease_time_remaining,interface_type,active; --json always reports every field.\nWithout --show-private or --fields, prints counts by state and interface. --fields prints rows; name, ip_address, and mac_address stay <hidden> unless named.\nexamples: router-axi leases; router-axi leases --all --json; router-axi leases --fields name,ip_address,lease_time_remaining\n",
+	"dhcp":     "usage: router-axi dhcp [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only DHCP server configuration from documented LANHostConfigManagement actions advertised by the router. Reports server state and available range, subnet, router, DNS, and domain settings; never reservation inventory.\nRange addresses, routers, DNS servers, and the domain name print as <hidden> unless --show-private is given.\nexamples: router-axi dhcp; router-axi dhcp --json\n",
 	"firmware": "usage: router-axi firmware [--host ADDRESS] [--json] [check [--confirm]] [--help]\nRead-only installed firmware, reported update availability, and auto-update configuration from UserInterface:GetInfo and X_AVM-DE_GetInfo. Does not refresh the update check or change configuration. firmware check asks the router to check for an update once: preview without --confirm.\nexamples: router-axi firmware; router-axi firmware --json; router-axi firmware check\n",
-	"account":  "usage: router-axi account [--host ADDRESS] [--json] [--help]\nRead-only current username, configured rights, anonymous login, default password posture, and second-factor enabled state. Never enumerates users or retrieves passwords.\nexamples: router-axi account; router-axi account --json\n",
+	"account":  "usage: router-axi account [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only current username, configured rights, anonymous login, default password posture, and second-factor enabled state. Never enumerates users or retrieves passwords.\nThe username prints as <hidden> unless --show-private is given.\nexamples: router-axi account; router-axi account --json\n",
 	"dsl":      "usage: router-axi dsl [detail] [--host ADDRESS] [--json] [--help]\nRead-only DSL link diagnostics from documented WANDSLInterfaceConfig:X_AVM-DE_GetDSLInfo. Reports link state, rates, margins, attenuation, and error counters; never credentials or line identifiers. dsl detail reports the total error counters and the router's line-fault diagnosis.\nexamples: router-axi dsl; router-axi dsl --json; router-axi dsl detail\n",
-	"wifi":     "usage: router-axi wifi [--fields NAMES] [detail [--instance N]] [--host ADDRESS] [--json] [enable|disable [--instance N] --confirm] [--help]\nRead-only Wi-Fi radio inspection. Default columns: ssid,enabled,band,channel,associated_devices; --fields takes comma-separated columns from service_id,ssid,enabled,channel,band,standard,associated_devices,security_mode; --json always reports every field. wifi detail reports one radio's safe documented properties. wifi enable|disable changes one radio: --instance N (1 or greater; required when the router advertises more than one radio), preview without --confirm.\nexamples: router-axi wifi; router-axi wifi --fields service_id,ssid; router-axi wifi detail --instance 1; router-axi wifi disable --instance 1 --confirm\n",
-	"guest":    "usage: router-axi guest [--fields NAMES] [--host ADDRESS] [--json] [--help]\nRead-only documented guest Wi-Fi inspection: public SSID, aggregate radio state, and raw timeout/isolation configuration; never keys, BSSIDs, or client details. Default columns: ssid,enabled,band,channel,associated_clients; --fields takes comma-separated columns from service_id,ssid,enabled,channel,band,standard,associated_clients,security_mode; --json always reports every field.\nexamples: router-axi guest; router-axi guest --json; router-axi guest --fields service_id,ssid,standard\n",
-	"forwards": "usage: router-axi forwards [--all] [--fields NAMES] [--host ADDRESS] [--json] [--help]\nRead-only port-forwarding rules. Defaults to 100 entries; --all lists everything. No required arguments. Default columns: enabled,protocol,external_port,internal_client,internal_port; --fields takes comma-separated columns from enabled,protocol,external_port,internal_client,internal_port,description,remote_host,lease_duration; --json always reports every field.\nexamples: router-axi forwards; router-axi forwards --all --json; router-axi forwards --fields external_port,description\n",
+	"wifi":     "usage: router-axi wifi [--fields NAMES] [detail [--instance N]] [--host ADDRESS] [--json] [enable|disable [--instance N] --confirm] [--show-private] [--help]\nRead-only Wi-Fi radio inspection. Default columns: ssid,enabled,band,channel,associated_devices; --fields takes comma-separated columns from service_id,ssid,enabled,channel,band,standard,associated_devices,security_mode; --json always reports every field. wifi detail reports one radio's safe documented properties. wifi enable|disable changes one radio: --instance N (1 or greater; required when the router advertises more than one radio), preview without --confirm.\nSSIDs print as <hidden> unless --show-private is given or --fields names ssid.\nexamples: router-axi wifi; router-axi wifi --fields service_id,ssid; router-axi wifi detail --instance 1; router-axi wifi disable --instance 1 --confirm\n",
+	"guest":    "usage: router-axi guest [--fields NAMES] [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only documented guest Wi-Fi inspection: public SSID, aggregate radio state, and raw timeout/isolation configuration; never keys, BSSIDs, or client details. Default columns: ssid,enabled,band,channel,associated_clients; --fields takes comma-separated columns from service_id,ssid,enabled,channel,band,standard,associated_clients,security_mode; --json always reports every field.\nSSIDs print as <hidden> unless --show-private is given or --fields names ssid.\nexamples: router-axi guest; router-axi guest --json; router-axi guest --fields service_id,ssid,standard\n",
+	"forwards": "usage: router-axi forwards [--all] [--fields NAMES] [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only port-forwarding rules. Defaults to 100 entries; --all lists everything. No required arguments. Row columns with --show-private: enabled,protocol,external_port,internal_client,internal_port; --fields takes comma-separated columns from enabled,protocol,external_port,internal_client,internal_port,description,remote_host,lease_duration; --json always reports every field.\nWithout --show-private or --fields, prints counts by state and protocol. --fields prints rows; internal_client, description, and remote_host stay <hidden> unless named.\nexamples: router-axi forwards; router-axi forwards --all --json; router-axi forwards --fields external_port,description\n",
 	"exposure": "usage: router-axi exposure [--host ADDRESS] [--json] [--help]\nRead-only exposure flags of router services: enabled, port, and status values only. remote reports remote_access and ddns from X_AVM-DE_RemoteAccess:GetInfo and GetDDNSInfo and myfritz from X_AVM-DE_MyFritz:GetInfo. local reports storage, upnp, webdav, speedtest, and tr069 from GetInfo of X_AVM-DE_Storage, X_AVM-DE_UPnP, X_AVM-DE_WebDAVClient, X_AVM-DE_Speedtest, and ManagementServer. Each action is validated against the service description first.\nA part whose service or action the router does not advertise or rejects as an invalid action is unsupported (null in JSON); the command fails as unsupported only when no part is available. Arguments that the documents added later are unknown when absent. Usernames, e-mail addresses, host names, URLs, and every other returned identifier are never kept or printed. tr069 reports the periodic-inform and managed-upgrade flags; the action returns no TR-069 enable flag.\nThe logged-in account needs the configuration right for upnp, webdav, speedtest, and tr069. Port-forwarding rules are in router-axi forwards.\nexamples: router-axi exposure; router-axi exposure --json\n",
 	"version":  "usage: router-axi version [--json] [--help]\nPrint the router-axi version without contacting the router.\nexamples: router-axi version; router-axi version --json\n",
 }
@@ -789,13 +827,14 @@ func confirmable(opts options) bool {
 }
 
 var flagSpecs = map[string]flagSpec{
-	"--group":    {valid: func(opts options) bool { return opts.command == "event-log" }, invalid: "--group is valid only with event-log"},
-	"--limit":    {valid: func(opts options) bool { return opts.command == "event-log" }, invalid: "--limit is valid only with event-log"},
-	"--host":     {valid: alwaysValid},
-	"--json":     {valid: alwaysValid},
-	"--help":     {valid: alwaysValid},
-	"--interval": {valid: func(opts options) bool { return opts.command == "watch" }, invalid: "--interval and --count are valid only with watch"},
-	"--count":    {valid: func(opts options) bool { return opts.command == "watch" }, invalid: "--interval and --count are valid only with watch"},
+	"--group":        {valid: func(opts options) bool { return opts.command == "event-log" }, invalid: "--group is valid only with event-log"},
+	"--limit":        {valid: func(opts options) bool { return opts.command == "event-log" }, invalid: "--limit is valid only with event-log"},
+	"--host":         {valid: alwaysValid},
+	"--json":         {valid: alwaysValid},
+	"--help":         {valid: alwaysValid},
+	"--interval":     {valid: func(opts options) bool { return opts.command == "watch" }, invalid: "--interval and --count are valid only with watch"},
+	"--count":        {valid: func(opts options) bool { return opts.command == "watch" }, invalid: "--interval and --count are valid only with watch"},
+	"--show-private": {valid: showPrivateCommand, invalid: "--show-private is valid only with status, overview, wan, calls, event-log, devices, leases, dhcp, wifi, guest, forwards, or account"},
 	"--all": {valid: func(opts options) bool {
 		return opts.command == "calls" || opts.command == "devices" && opts.action == "" || opts.command == "leases" || opts.command == "forwards"
 	}, invalid: "--all is valid only for calls, devices, leases, or forwards"},
@@ -810,25 +849,25 @@ var flagSpecs = map[string]flagSpec{
 }
 
 var commandFlags = map[string][]string{
-	"event-log": {"--host", "--group", "--limit", "--json", "--help"},
+	"event-log": {"--host", "--show-private", "--group", "--limit", "--json", "--help"},
 
 	"doctor":   {"--host", "--json", "--help"},
-	"status":   {"--host", "--json", "--help"},
-	"overview": {"--host", "--json", "--help"},
-	"wan":      {"--host", "--json", "--confirm", "--help"},
+	"status":   {"--host", "--json", "--show-private", "--help"},
+	"overview": {"--host", "--json", "--show-private", "--help"},
+	"wan":      {"--host", "--json", "--show-private", "--confirm", "--help"},
 	"traffic":  {"--host", "--json", "--help"},
-	"guest":    {"--host", "--json", "--fields", "--help"},
+	"guest":    {"--host", "--json", "--show-private", "--fields", "--help"},
 	"watch":    {"--host", "--json", "--interval", "--count", "--help"},
-	"calls":    {"--host", "--json", "--all", "--fields", "--help"},
-	"devices":  {"--host", "--json", "--all", "--fields", "--ip", "--help"},
-	"leases":   {"--host", "--json", "--all", "--fields", "--help"},
-	"dhcp":     {"--host", "--json", "--help"},
+	"calls":    {"--host", "--json", "--show-private", "--all", "--fields", "--help"},
+	"devices":  {"--host", "--json", "--show-private", "--all", "--fields", "--ip", "--help"},
+	"leases":   {"--host", "--json", "--show-private", "--all", "--fields", "--help"},
+	"dhcp":     {"--host", "--json", "--show-private", "--help"},
 	"dsl":      {"--host", "--json", "--help"},
 	"firmware": {"--host", "--json", "--confirm", "--help"},
-	"account":  {"--host", "--json", "--help"},
-	"forwards": {"--host", "--json", "--all", "--fields", "--help"},
+	"account":  {"--host", "--json", "--show-private", "--help"},
+	"forwards": {"--host", "--json", "--show-private", "--all", "--fields", "--help"},
 	"exposure": {"--host", "--json", "--help"},
-	"wifi":     {"--host", "--json", "--fields", "--instance", "--confirm", "--help"},
+	"wifi":     {"--host", "--json", "--show-private", "--fields", "--instance", "--confirm", "--help"},
 	"reboot":   {"--host", "--json", "--confirm", "--help"},
 	"wake":     {"--host", "--json", "--confirm", "--help"},
 	"backup":   {"--host", "--json", "--output", "--force", "--help"},
@@ -851,7 +890,7 @@ func validateFlagContext(opts options) error {
 	for _, flag := range flags {
 		allowed[flag] = true
 	}
-	for _, flag := range []string{"--group", "--limit", "--interval", "--count", "--all", "--fields", "--instance", "--ip", "--confirm", "--output", "--force", "--path", "--agent", "--host", "--json", "--help"} {
+	for _, flag := range []string{"--group", "--limit", "--interval", "--count", "--all", "--fields", "--instance", "--ip", "--confirm", "--output", "--force", "--path", "--agent", "--show-private", "--host", "--json", "--help"} {
 		if !opts.flags[flag] {
 			continue
 		}
@@ -882,7 +921,7 @@ func usageHint(opts options) string {
 
 func help(command, action string) string {
 	if command == "wan" && action == "detail" {
-		return "usage: router-axi wan detail [--host ADDRESS] [--json] [--help]\nRead-only bounded WAN physical-link detail from documented WANCommonInterfaceConfig actions.\nGetCommonLinkProperties is required. Advertised common-interface actions add sync/tariff bit rates, provider, byte/packet totals, and bounded per-sync-group byte-rate series. Active WAN X_GetDNSServers adds DNS servers. These are not watch's observed-delta rates. sync_groups carries the byte rates in router order; the two router_reported byte-rate fields are always unknown. A tariff rate of 0 is unknown.\nconnection_service names the active WANIPConnection or WANPPPConnection service. Its SCPD-advertised GetInfo adds connection type and IPv6 status; GetNATRSIPStatus adds NAT and RSIP flags; on WANPPPConnection only, GetLinkLayerMaxBitRates adds link-layer maximum bit rates and X_AVM_DE_GetAutoDisconnectTimeSpan adds disconnect prevention and its hour (0..23). A part whose action the router does not advertise or rejects as an invalid action is unsupported (null in JSON). On WANIPConnection the two PPP-only parts are not_applicable (null in JSON) and are never read. The documents state no unit for the link-layer bit rates. The PPP user name and the WAN MAC address are never kept.\nexamples: router-axi wan detail; router-axi wan detail --json\n"
+		return "usage: router-axi wan detail [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only bounded WAN physical-link detail from documented WANCommonInterfaceConfig actions.\nGetCommonLinkProperties is required. Advertised common-interface actions add sync/tariff bit rates, provider, byte/packet totals, and bounded per-sync-group byte-rate series. Active WAN X_GetDNSServers adds DNS servers. These are not watch's observed-delta rates. sync_groups carries the byte rates in router order; the two router_reported byte-rate fields are always unknown. A tariff rate of 0 is unknown.\nconnection_service names the active WANIPConnection or WANPPPConnection service. Its SCPD-advertised GetInfo adds connection type and IPv6 status; GetNATRSIPStatus adds NAT and RSIP flags; on WANPPPConnection only, GetLinkLayerMaxBitRates adds link-layer maximum bit rates and X_AVM_DE_GetAutoDisconnectTimeSpan adds disconnect prevention and its hour (0..23). A part whose action the router does not advertise or rejects as an invalid action is unsupported (null in JSON). On WANIPConnection the two PPP-only parts are not_applicable (null in JSON) and are never read. The documents state no unit for the link-layer bit rates. The PPP user name and the WAN MAC address are never kept. DNS servers print as <hidden> unless --show-private is given.\nexamples: router-axi wan detail; router-axi wan detail --json\n"
 	}
 	if command == "wan" && action == "reconnect" {
 		return "usage: router-axi wan reconnect [--confirm] [--host ADDRESS] [--json] [--help]\nWithout --confirm: preview only. With --confirm: send one documented ForceTermination to the active WAN connection service; the internet connection drops and a new external address may be assigned.\nNo prompts, retries, or recovery polling; wan reconnect is not idempotent.\nexamples: router-axi wan reconnect; router-axi wan reconnect --confirm\n"
@@ -897,7 +936,7 @@ func help(command, action string) string {
 		return "usage: router-axi dsl detail [--host ADDRESS] [--json] [--help]\nRead-only DSL total error counters and the router's own line-fault diagnosis from documented WANDSLInterfaceConfig:GetStatisticsTotal and X_AVM-DE_GetDSLDiagnoseInfo, validated against the service description first.\nA part whose action the router does not advertise or rejects as an invalid action is unsupported (null in JSON); the command fails as unsupported only when neither part is available.\ncable_fault_distance_meters is unknown when the router reports -1. The document reports -1 in every state except DONE_CABLE_NOK with a detected location; in DONE_CABLE_NOK it means that the distance could not be detected or is too inaccurate. Nothing is reset, started, or changed.\nexamples: router-axi dsl detail; router-axi dsl detail --json\n"
 	}
 	if command == "devices" && action == "detail" {
-		return "usage: router-axi devices detail --ip ADDRESS [--host ADDRESS] [--json] [--help]\nRead-only detail for exactly one LAN device from documented Hosts:X_AVM-DE_GetSpecificHostEntryByIP, validated against the service description first.\nReports the devices fields plus Ethernet port, speed in Mbit/s, guest and VPN flags, WAN access, and firmware update state; absent optional fields are unknown. --ip takes one IPv4 address and is required; the command never reports more than one device.\nThe logged-in account needs the App or Phone right. No other returned field is kept or printed.\nexamples: router-axi devices detail --ip 192.0.2.20; router-axi devices detail --ip 192.0.2.20 --json\n"
+		return "usage: router-axi devices detail --ip ADDRESS [--host ADDRESS] [--json] [--show-private] [--help]\nRead-only detail for exactly one LAN device from documented Hosts:X_AVM-DE_GetSpecificHostEntryByIP, validated against the service description first.\nReports the devices fields plus Ethernet port, speed in Mbit/s, guest and VPN flags, WAN access, and firmware update state; absent optional fields are unknown. --ip takes one IPv4 address and is required; the command never reports more than one device.\nThe logged-in account needs the App or Phone right. No other returned field is kept or printed. The name and both addresses print as <hidden> unless --show-private is given.\nexamples: router-axi devices detail --ip 192.0.2.20; router-axi devices detail --ip 192.0.2.20 --json\n"
 	}
 	if action != "" && command == "wifi" {
 		return "usage: router-axi wifi " + action + " [--instance N] --confirm [--host ADDRESS] [--json] [--help]\nEnables or disables one WLANConfiguration radio. Without --confirm: preview only, nothing changes.\nWith --confirm: idempotent change; the router must confirm the new state. --instance N is required when the router advertises more than one radio; bounds N 1 or greater.\nNo prompts or retries; SSIDs, BSSIDs, and keys are never read or printed.\nexamples: router-axi wifi " + action + "; router-axi wifi " + action + " --instance 1 --confirm; router-axi wifi " + action + " --instance 2 --confirm --json\n"
@@ -937,7 +976,7 @@ func help(command, action string) string {
 		}
 		return "usage: router-axi " + command + " [--host ADDRESS] [--json]" + extra + " [--help]\n"
 	}
-	return "usage: router-axi [--host ADDRESS] [--json] [command]\n\ncommands:\n  doctor    bounded connectivity and capability diagnosis\n  status    router identity and firmware (default)\n  overview  identity, WAN state, and traffic totals\n  wan       internet connection state; wan detail adds bounded link details; wan reconnect drops the connection once with --confirm\n  traffic   byte totals\n  watch     bounded WAN state and traffic polling (6 samples, 5s interval)\n  calls     call history\n  event-log bounded router events (telephony excluded by default)\n  devices   connected and known LAN clients; devices detail adds one device's link and access state\n  leases    observed Hosts table lease metadata\n  dhcp      DHCP server configuration (never reservation inventory)\n  dsl       DSL link diagnostics; dsl detail adds total error counters and the router's line-fault diagnosis\n  firmware  installed firmware, reported update availability, and auto-update state; firmware check requests one update check with --confirm\n  account   own rights and login posture\n  wifi      Wi-Fi inspection; wifi detail adds per-radio properties; wifi enable|disable changes a radio with --confirm\n  guest     documented guest Wi-Fi inspection\n  forwards  port-forwarding rules\n  exposure  remote-access and local-service exposure flags\n  reboot    preview router restart; execute once with --confirm\n  wake      preview Wake-on-LAN to one MAC; send once with --confirm\n  backup    download the documented configuration export to a file\n  skill     install the router-axi agent skill (explicit opt-in)\n  setup     manage opt-in Claude Code, Codex, and OpenCode session integrations\n  session   print the offline session dashboard\n  version   CLI version\n\nauthentication: ROUTER_AXI_USERNAME and ROUTER_AXI_PASSWORD\nbackup export passphrase: ROUTER_AXI_BACKUP_PASSWORD\n"
+	return "usage: router-axi [--host ADDRESS] [--json] [command]\n\ncommands:\n  doctor    bounded connectivity and capability diagnosis\n  status    router identity and firmware (default)\n  overview  identity, WAN state, and traffic totals\n  wan       internet connection state; wan detail adds bounded link details; wan reconnect drops the connection once with --confirm\n  traffic   byte totals\n  watch     bounded WAN state and traffic polling (6 samples, 5s interval)\n  calls     call history\n  event-log bounded router events (telephony excluded by default)\n  devices   connected and known LAN clients; devices detail adds one device's link and access state\n  leases    observed Hosts table lease metadata\n  dhcp      DHCP server configuration (never reservation inventory)\n  dsl       DSL link diagnostics; dsl detail adds total error counters and the router's line-fault diagnosis\n  firmware  installed firmware, reported update availability, and auto-update state; firmware check requests one update check with --confirm\n  account   own rights and login posture\n  wifi      Wi-Fi inspection; wifi detail adds per-radio properties; wifi enable|disable changes a radio with --confirm\n  guest     documented guest Wi-Fi inspection\n  forwards  port-forwarding rules\n  exposure  remote-access and local-service exposure flags\n  reboot    preview router restart; execute once with --confirm\n  wake      preview Wake-on-LAN to one MAC; send once with --confirm\n  backup    download the documented configuration export to a file\n  skill     install the router-axi agent skill (explicit opt-in)\n  setup     manage opt-in Claude Code, Codex, and OpenCode session integrations\n  session   print the offline session dashboard\n  version   CLI version\n\nprivacy: values that identify the owner or network are hidden, and lists print counts; --show-private prints them\nauthentication: ROUTER_AXI_USERNAME and ROUTER_AXI_PASSWORD\nbackup export passphrase: ROUTER_AXI_BACKUP_PASSWORD\n"
 }
 
 func writeJSON(w io.Writer, value any) int {
@@ -974,6 +1013,20 @@ func collapseHome(path string, home string, err error) string {
 }
 
 func writeCompact(a *App, w io.Writer, opts options, value any) error {
+	if summary, ok := value.(listSummary); ok {
+		return summary.writeCompact(w)
+	}
+	var reveal []string
+	if opts.hid {
+		reveal = []string{revealHint(opts)}
+	}
+	// ended finishes output that has no hint of its own.
+	ended := func(err error) error {
+		if err != nil || reveal == nil {
+			return err
+		}
+		return writeNext(w, reveal...)
+	}
 	switch opts.command {
 	case "doctor":
 		v := value.(tr064.Doctor)
@@ -997,11 +1050,11 @@ func writeCompact(a *App, w io.Writer, opts options, value any) error {
 		if err != nil {
 			return err
 		}
-		return writeNext(w, hintCommand(opts, "wan"), hintCommand(opts, "devices"), hintCommand(opts, "doctor"))
+		return writeNext(w, append([]string{hintCommand(opts, "wan"), hintCommand(opts, "devices"), hintCommand(opts, "doctor")}, reveal...)...)
 	case "overview":
 		v := value.(tr064.Overview)
 		_, err := fmt.Fprintf(w, "overview:\n  router: %s (%s)\n  wan: %s, %s, %s\n  traffic: %s downloaded, %s uploaded\n  observed_at: %s\n", plain(v.Router.Model), plain(v.Router.Software), plain(v.WAN.Status), plain(v.WAN.ExternalIP), plain(v.WAN.IPFamily), size(v.Traffic.TotalDownloadBytes), size(v.Traffic.TotalUploadBytes), scalar(v.Traffic.ObservedAt))
-		return err
+		return ended(err)
 	case "wan":
 		if v, ok := value.(tr064.WANDetail); ok {
 			_, err := fmt.Fprintf(w, "wan_detail:\n  access_type: %s\n  physical_link_status: %s\n  max_download_bits_per_second: %d\n  max_upload_bits_per_second: %d\n  router_reported_download_bytes_per_second: %s\n  router_reported_upload_bytes_per_second: %s\n  total_download_bytes: %s\n  total_upload_bytes: %s\n  dns_servers: %s\n", scalar(v.AccessType), scalar(v.PhysicalLinkStatus), v.MaxDownloadBitsPerSecond, v.MaxUploadBitsPerSecond, optionalUint(v.RouterReportedDownloadBytesPerSecond), optionalUint(v.RouterReportedUploadBytesPerSecond), optionalUint(v.TotalDownloadBytes), optionalUint(v.TotalUploadBytes), strings.Join(v.DNSServers, ","))
@@ -1019,14 +1072,14 @@ func writeCompact(a *App, w io.Writer, opts options, value any) error {
 			if err := writeWANSyncGroups(w, v.SyncGroups); err != nil {
 				return err
 			}
-			return writeWANConnection(w, v)
+			return ended(writeWANConnection(w, v))
 		}
 		v := value.(tr064.WAN)
 		_, err := fmt.Fprintf(w, "wan:\n  status: %s\n  external_ip: %s\n  ip_family: %s\n  uptime: %s\n  last_error: %s\n", scalar(v.Status), scalar(v.ExternalIP), scalar(v.IPFamily), duration(v.UptimeSeconds), scalar(v.LastError))
 		if err != nil {
 			return err
 		}
-		return writeNext(w, hintCommand(opts, "traffic"))
+		return writeNext(w, append([]string{hintCommand(opts, "traffic")}, reveal...)...)
 	case "traffic":
 		v := value.(tr064.Traffic)
 		_, err := fmt.Fprintf(w, "traffic:\n  downloaded: %s\n  uploaded: %s\n  observed_at: %s\n", size(v.TotalDownloadBytes), size(v.TotalUploadBytes), scalar(v.ObservedAt))
@@ -1041,8 +1094,9 @@ func writeCompact(a *App, w io.Writer, opts options, value any) error {
 			return err
 		}
 		if result.Omitted > 0 {
-			return writeOmitted(w, result.Omitted, opts)
+			return writeOmitted(w, result.Omitted, opts, reveal...)
 		}
+		return ended(nil)
 	case "wifi":
 		if v, ok := value.(tr064.RadioDetail); ok {
 			_, err := fmt.Fprintf(w, "wifi_detail:\n  instance: %s\n  enabled: %t\n  status: %s\n  standard: %s\n  max_bit_rate: %s\n  channel: %s\n  band: %s\n", scalar(v.ServiceID), v.Enabled, optionalText(v.Status), scalar(v.Standard), optionalText(v.MaxBitRate), optionalUint(v.Channel), scalar(v.Band))
@@ -1063,7 +1117,7 @@ func writeCompact(a *App, w io.Writer, opts options, value any) error {
 		if len(result.Radios) > 1 {
 			detail += " --instance <n>"
 		}
-		return writeNext(w, hintCommand(opts, detail))
+		return writeNext(w, append([]string{hintCommand(opts, detail)}, reveal...)...)
 	case "guest":
 		result := value.(guestResult)
 		if len(result.Guests) == 0 {
@@ -1073,10 +1127,10 @@ func writeCompact(a *App, w io.Writer, opts options, value any) error {
 		if err := writeTable(w, "guests", result.Guests, guestColumns, guestDefaults, opts.fields); err != nil {
 			return err
 		}
-		return writeGuestConfiguration(w, result.Guests)
+		return ended(writeGuestConfiguration(w, result.Guests))
 	case "devices":
 		if v, ok := value.(tr064.DeviceDetail); ok {
-			return writeDeviceDetail(w, v)
+			return ended(writeDeviceDetail(w, v))
 		}
 		result := value.(deviceResult)
 		if len(result.Devices) == 0 {
@@ -1088,9 +1142,9 @@ func writeCompact(a *App, w io.Writer, opts options, value any) error {
 		}
 		detail := hintCommand(opts, "devices detail --ip <ip>")
 		if result.Omitted > 0 {
-			return writeOmitted(w, result.Omitted, opts, detail)
+			return writeOmitted(w, result.Omitted, opts, append([]string{detail}, reveal...)...)
 		}
-		return writeNext(w, detail)
+		return writeNext(w, append([]string{detail}, reveal...)...)
 	case "leases":
 		result := value.(leaseResult)
 		if len(result.Leases) == 0 {
@@ -1101,20 +1155,21 @@ func writeCompact(a *App, w io.Writer, opts options, value any) error {
 			return err
 		}
 		if result.Omitted > 0 {
-			return writeOmitted(w, result.Omitted, opts)
+			return writeOmitted(w, result.Omitted, opts, reveal...)
 		}
+		return ended(nil)
 	case "dhcp":
 		v := value.(tr064.DHCP)
 		_, err := fmt.Fprintf(w, "dhcp:\n  server_configurable: %s\n  server_enabled: %s\n  relay_enabled: %s\n  address_range_start: %s\n  address_range_end: %s\n  subnet_mask: %s\n  routers: %s\n  dns_servers: %s\n  domain_name: %s\n", optionalBool(v.ServerConfigurable), optionalBool(v.ServerEnabled), optionalBool(v.RelayEnabled), optionalText(v.AddressRangeStart), optionalText(v.AddressRangeEnd), optionalText(v.SubnetMask), scalar(strings.Join(v.Routers, ",")), scalar(strings.Join(v.DNSServers, ",")), optionalToon(v.DomainName))
-		return err
+		return ended(err)
 	case "event-log":
-		return writeEventLog(w, value.(tr064.EventLog))
+		return writeEventLog(w, value.(tr064.EventLog), reveal...)
 	case "firmware":
 		v := value.(tr064.Firmware)
 		_, err := fmt.Fprintf(w, "firmware:\n  current_version: %s\n  update_available: %s\n  offered_version: %s\n  update_state: %s\n  build_type: %s\n  auto_update_mode: %s\n  update_time: %s\n  last_version: %s\n  update_successful: %s\n", optionalToon(v.CurrentVersion), optionalBool(v.UpdateAvailable), optionalToon(v.OfferedVersion), optionalToon(v.UpdateState), optionalToon(v.BuildType), optionalToon(v.AutoUpdateMode), optionalToon(v.UpdateTime), optionalToon(v.LastVersion), optionalToon(v.UpdateSuccessful))
 		return err
 	case "account":
-		return writeAccount(w, value.(tr064.Account))
+		return ended(writeAccount(w, value.(tr064.Account)))
 	case "dsl":
 		if v, ok := value.(tr064.DSLDetail); ok {
 			return writeDSLDetail(w, v)
@@ -1132,8 +1187,9 @@ func writeCompact(a *App, w io.Writer, opts options, value any) error {
 			return err
 		}
 		if result.Omitted > 0 {
-			return writeOmitted(w, result.Omitted, opts)
+			return writeOmitted(w, result.Omitted, opts, reveal...)
 		}
+		return ended(nil)
 	case "exposure":
 		return writeExposure(w, value.(tr064.Exposure))
 	}
