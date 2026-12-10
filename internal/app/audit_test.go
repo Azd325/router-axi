@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Azd325/router-axi/internal/tr064"
@@ -198,6 +199,53 @@ func TestAuditSkipsDisabledRadios(t *testing.T) {
 	overrides["/wifi2#X_AVM-DE_GetWLANExtInfo"] = fixture(t, "wifi-guest-config.xml", "UserIsolation>1<", "UserIsolation>0<")
 	if result := runAuditJSON(t, overrides); result.FindingsCount != 0 || len(result.Passed) != 15 {
 		t.Fatalf("result=%+v", result)
+	}
+}
+
+// The router serves its descriptions without a login and rejects only actions.
+func TestAuditStopsReadingAfterAFailureThatWouldRepeat(t *testing.T) {
+	router := fixtureRouter(t, "", secureRouter(t))
+	reject := func(w http.ResponseWriter) { w.WriteHeader(http.StatusUnauthorized) }
+	hangUp := func(http.ResponseWriter) { panic(http.ErrAbortHandler) }
+	for _, test := range []struct {
+		name     string
+		answered int32
+		fail     func(http.ResponseWriter)
+		exit     int
+		want     string
+	}{
+		{"rejected login", 0, reject, ExitAuth, "error:\n  code: authentication_failed\n"},
+		{"no answer", 0, hangUp, ExitNetwork, "error:\n  code: router_unreachable\n"},
+		{"login rejected after one read", 1, reject, ExitOK, "passed[1]: default_password\n"},
+		// The first of the exposure reads follows the three account reads.
+		{"login rejected during exposure", 3, reject, ExitOK, "passed[3]: default_password,anonymous_login,second_factor\n"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var actions atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && actions.Add(1) > test.answered {
+					test.fail(w)
+					return
+				}
+				router.Config.Handler.ServeHTTP(w, r)
+			}))
+			t.Cleanup(server.Close)
+			code, out := runFixture(t, server, "audit")
+			if code != test.exit || !strings.Contains(out, test.want) || actions.Load() != test.answered+1 {
+				t.Fatalf("code=%d actions=%d out=%q", code, actions.Load(), out)
+			}
+		})
+	}
+}
+
+func TestAuditNamesARunnableCommandWhenWiFiCannotBeRead(t *testing.T) {
+	overrides := secureRouter(t)
+	overrides["/wifi1#GetInfo"] = "fault:606"
+	result := runAuditJSON(t, overrides)
+	const next = "router-axi wifi --fields service_id,enabled,security_mode"
+	want := []auditUnknown{{"wifi_encryption", "high", "router_protocol_error", next}, {"wps", "medium", "router_protocol_error", next}}
+	if !slices.Equal(result.Unknown, want) {
+		t.Fatalf("unknown=%+v", result.Unknown)
 	}
 }
 

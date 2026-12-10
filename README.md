@@ -1475,7 +1475,7 @@ stored result of its last update check.
 | `firmware_update` | high | the router reports an available update | `available` |
 | `auto_update` | medium | the auto-update mode installs nothing | `off`, `notify` |
 
-Disabled radios and guest networks are not rated. The router reports no cipher,
+Disabled radios and disabled guest networks are not rated. The router reports no cipher,
 so TKIP is covered only where it reports WPA or mixed WPA and WPA2.
 `wifi_encryption` reports the weakest mode found. The TR-069 read returns no
 enable flag, so `tr069` rates what the two returned flags allow.
@@ -1503,7 +1503,9 @@ the fields `checks`, `findings_count`, `findings`, `unknown`, and `passed`, in
 that order.
 
 Findings do not change exit code `0`. The command fails only when every read
-fails, with the first read's structured error and exit code. The output holds no
+fails, with the first read's structured error and exit code. A rejected login
+ends reading, as does an unreachable router before any read succeeded: checks
+not yet read are unknown with that code. The output holds no
 SSID, address, or username; `next` repeats a `--host` that you passed.
 
 ### Service exposure flags

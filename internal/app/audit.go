@@ -69,6 +69,17 @@ type audit struct {
 	// error for the case that none did.
 	read    bool
 	failure error
+	// stop is a failure that ends reading: the checks still open take it.
+	stop error
+}
+
+// send skips a read once reading has stopped.
+func send[T any](a *audit, read func() (T, error)) (T, error) {
+	if a.stop != nil {
+		var none T
+		return none, a.stop
+	}
+	return read()
 }
 
 // outcome notes one read and returns the rating it forces when it failed.
@@ -79,6 +90,9 @@ func (a *audit) outcome(err error) (verdict, bool) {
 	}
 	if a.failure == nil {
 		a.failure = err
+	}
+	if a.stop == nil && tr064.EndsReading(err, a.read) {
+		a.stop = err
 	}
 	return verdict{code: protocolError(err, a.host).detail.Code}, false
 }
@@ -110,6 +124,9 @@ func runAudit(ctx context.Context, reader Reader, host string) (auditResult, err
 	a.guest(ctx, reader)
 	a.firmware(ctx, reader)
 	if !a.read {
+		if a.stop != nil {
+			return auditResult{}, a.stop
+		}
 		return auditResult{}, a.failure
 	}
 	return a.result, nil
@@ -140,7 +157,12 @@ func (a *audit) account(ctx context.Context, reader Reader) {
 }
 
 func (a *audit) exposure(ctx context.Context, reader Reader) {
-	exposure, failures, err := reader.ExposureEach(ctx)
+	var exposure tr064.Exposure
+	var failures map[string]error
+	err := a.stop
+	if err == nil {
+		exposure, failures, err = reader.ExposureEach(ctx)
+	}
 	rate := func(check, severity, part string, advertised bool, rating func() verdict) {
 		failure := err
 		if failure == nil {
@@ -181,7 +203,7 @@ func (a *audit) exposure(ctx context.Context, reader Reader) {
 }
 
 func (a *audit) forwards(ctx context.Context, reader Reader) {
-	forwards, err := reader.Forwards(ctx)
+	forwards, err := send(a, func() ([]tr064.Forward, error) { return reader.Forwards(ctx) })
 	v, ok := a.outcome(err)
 	if ok {
 		enabled := 0
@@ -209,11 +231,12 @@ const encryptionCommand = "wifi --fields service_id,enabled,security_mode"
 
 // wifi rates enabled radios only: a disabled radio admits no client.
 func (a *audit) wifi(ctx context.Context, reader Reader) {
-	radios, err := reader.WiFi(ctx)
+	radios, err := send(a, func() ([]tr064.Radio, error) { return reader.WiFi(ctx) })
 	failed, ok := a.outcome(err)
 	if !ok {
 		a.add("wifi_encryption", "high", encryptionCommand, failed)
-		a.add("wps", "medium", "wifi detail", failed)
+		// wifi detail needs an instance, and none is known here.
+		a.add("wps", "medium", encryptionCommand, failed)
 		return
 	}
 	modes := map[string]bool{}
@@ -230,7 +253,7 @@ func (a *audit) wifi(ctx context.Context, reader Reader) {
 		instance, err := strconv.ParseUint(suffix, 10, 64)
 		var status *string
 		if err == nil {
-			status, err = reader.WPSStatus(ctx, instance)
+			status, err = send(a, func() (*string, error) { return reader.WPSStatus(ctx, instance) })
 		}
 		next := "wifi detail --instance " + suffix
 		v, ok := a.outcome(err)
@@ -265,7 +288,7 @@ func (a *audit) wifi(ctx context.Context, reader Reader) {
 }
 
 func (a *audit) guest(ctx context.Context, reader Reader) {
-	guests, err := reader.GuestWiFi(ctx)
+	guests, err := send(a, func() ([]tr064.GuestNetwork, error) { return reader.GuestWiFi(ctx) })
 	v, ok := a.outcome(err)
 	if ok {
 		for _, guest := range guests {
@@ -286,7 +309,7 @@ func (a *audit) guest(ctx context.Context, reader Reader) {
 }
 
 func (a *audit) firmware(ctx context.Context, reader Reader) {
-	firmware, err := reader.Firmware(ctx)
+	firmware, err := send(a, func() (tr064.Firmware, error) { return reader.Firmware(ctx) })
 	failed, ok := a.outcome(err)
 	update, automatic := failed, failed
 	if ok {

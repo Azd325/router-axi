@@ -10,6 +10,13 @@ import (
 // service costs only the checks that read it. The account and exposure
 // commands instead fail as a whole.
 
+// EndsReading reports a failure that further reads would only repeat: a
+// rejected login, or an unreachable router before any read succeeded.
+func EndsReading(err error, succeeded bool) bool {
+	var failure *Error
+	return errors.As(err, &failure) && (failure.Kind == "auth" || failure.Kind == "network" && !succeeded)
+}
+
 type AccountPosture struct {
 	DefaultPasswordActive *bool
 	AnonymousLoginEnabled *bool
@@ -35,6 +42,8 @@ func (c *Client) AccountPosture(ctx context.Context) (AccountPosture, map[string
 	}
 	var result AccountPosture
 	failures := map[string]error{}
+	succeeded := false
+	var ended error
 	for _, part := range []struct {
 		key, prefix, action, field string
 		optional                   bool
@@ -45,16 +54,25 @@ func (c *Client) AccountPosture(ctx context.Context) (AccountPosture, map[string
 		{PostureAnonymousLogin, accountSecurityPrefix, "X_AVM-DE_GetAnonymousLogin", "anonymous login state", false, func(v soapValues) string { return v.AnonymousLoginEnabled }, &result.AnonymousLoginEnabled},
 		{PostureSecondFactor, accountAuthPrefix, "GetInfo", "second-factor state", false, func(v soapValues) string { return v.Enabled }, &result.SecondFactorEnabled},
 	} {
+		if ended != nil {
+			failures[part.key] = ended
+			continue
+		}
 		svc, err := client.accountService(ctx, part.prefix, []string{part.action})
+		var values soapValues
+		if err == nil {
+			if values, err = client.actionOnService(ctx, svc, part.action); err != nil {
+				err = accountError(err)
+			}
+		}
 		if err != nil {
 			failures[part.key] = err
+			if EndsReading(err, succeeded) {
+				ended = err
+			}
 			continue
 		}
-		values, err := client.actionOnService(ctx, svc, part.action)
-		if err != nil {
-			failures[part.key] = accountError(err)
-			continue
-		}
+		succeeded = true
 		parsed, err := accountBool(part.value(values), part.field, part.optional)
 		if err != nil {
 			failures[part.key] = err

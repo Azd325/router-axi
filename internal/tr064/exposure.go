@@ -93,7 +93,8 @@ func (c *Client) Exposure(ctx context.Context) (Exposure, error) {
 	return c.exposure(ctx, nil)
 }
 
-// ExposureEach reads the parts the audit rates and keeps going after a failure.
+// ExposureEach reads the parts the audit rates and keeps going after a failure,
+// except one that EndsReading.
 // The map holds the failed parts by their JSON name; the error is a failure
 // that precedes them all.
 func (c *Client) ExposureEach(ctx context.Context) (Exposure, map[string]error, error) {
@@ -125,6 +126,7 @@ func (c *Client) exposure(ctx context.Context, failures map[string]error) (Expos
 	}
 	targets := map[string]target{}
 	supported := false
+	var ended error
 	for _, part := range []struct {
 		name, service, action, right string
 		store                        func(soapValues, *exposureParser)
@@ -139,6 +141,10 @@ func (c *Client) exposure(ctx context.Context, failures map[string]error) (Expos
 		{"tr069", "ManagementServer", "GetInfo", exposureConfigRight, func(v soapValues, p *exposureParser) { result.Local.TR069 = tr069Exposure(v, p) }},
 	} {
 		if failures != nil && (part.name == "storage" || part.name == "speedtest") {
+			continue
+		}
+		if ended != nil {
+			failures[part.name] = ended
 			continue
 		}
 		selected, known := targets[part.service]
@@ -156,6 +162,9 @@ func (c *Client) exposure(ctx context.Context, failures map[string]error) (Expos
 		}
 		if selected.err != nil {
 			failures[part.name] = selected.err
+			if EndsReading(selected.err, supported) {
+				ended = selected.err
+			}
 			continue
 		}
 		if !selected.actions[part.action] {
@@ -174,6 +183,9 @@ func (c *Client) exposure(ctx context.Context, failures map[string]error) (Expos
 				return Exposure{}, failure
 			}
 			failures[part.name] = failure
+			if EndsReading(failure, supported) {
+				ended = failure
+			}
 			continue
 		}
 		var parser exposureParser
